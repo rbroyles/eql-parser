@@ -312,6 +312,9 @@ func (s *State) ClearEncounter() {
 	defer s.mu.Unlock()
 	s.resetTrackingUnsafe(true)
 	s.startTime = time.Now()
+	// Clear filter times on encounter clear so pickers reset to default
+	s.filterStart = time.Time{}
+	s.filterEnd = time.Time{}
 }
 
 func (s *State) RemovePlayer(name string) {
