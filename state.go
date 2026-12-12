@@ -134,6 +134,7 @@ type State struct {
 	healTargets   map[string]*TargetData
 	players       map[string]*PlayerData
 	petOwners     map[string]string
+	charmedMobs   map[string]string
 	meleeSubTypes map[string]int64
 	spellSubTypes map[string]int64
 	dotSubTypes   map[string]int64
@@ -274,6 +275,7 @@ func (s *State) resetTrackingUnsafe(preservePetOwners bool) {
 	s.players = make(map[string]*PlayerData)
 	if !preservePetOwners {
 		s.petOwners = make(map[string]string)
+		s.charmedMobs = make(map[string]string)
 	}
 	s.meleeSubTypes = make(map[string]int64)
 	s.spellSubTypes = make(map[string]int64)
@@ -341,6 +343,9 @@ func (s *State) SetTimeRange(startTimeStr, endTimeStr string, mode string) {
 
 func (s *State) reparseLogUnsafe(preservePetOwners bool) {
 	s.resetTrackingUnsafe(preservePetOwners)
+	for pet := range s.petOwners {
+		s.classifier.roles[strings.ToLower(pet)] = RolePet
+	}
 	s.started = true
 	s.stopped = false
 
@@ -452,8 +457,16 @@ func (s *State) handleLineUnsafe(line string) {
 	}
 
 	if event.DamageType == "Charm" {
-		s.petName = event.Target
-		s.petOwners[event.Target] = s.normalizePlayerName(s.charName)
+		charmedName := cleanEntityName(event.Target)
+		s.petName = charmedName
+		s.charmedMobs[strings.ToLower(charmedName)] = s.normalizePlayerName(s.charName)
+		return
+	}
+
+	// Clear charmed pet state when charm wears off
+	if strings.Contains(msg, "Your charm spell has worn off.") || strings.Contains(msg, "You lose control of your pet.") {
+		s.charmedMobs = make(map[string]string)
+		s.petName = ""
 		return
 	}
 
@@ -527,6 +540,11 @@ func (s *State) handleLineUnsafe(line string) {
 
 	source := event.Source
 	petName := event.PetName
+
+	if charmer, isCharmed := s.charmedMobs[strings.ToLower(source)]; isCharmed && event.DamageType != "Incoming" {
+		petName = source + " (Charmed)"
+		source = charmer
+	}
 
 	if petName == "" && isPetSource(source, s.petName, s.petOwners) {
 		petName = source
@@ -791,6 +809,9 @@ func (s *State) getSnapshotUnsafe() StateSnapshot {
 		observedPetsMap[s.petName] = true
 	}
 	for _, p := range s.players {
+		if !strings.EqualFold(p.Name, s.charName) {
+			observedPetsMap[p.Name] = true
+		}
 		for petName := range p.Pets {
 			observedPetsMap[petName] = true
 		}
