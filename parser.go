@@ -575,25 +575,48 @@ func extractPetOwner(name string) (string, bool) {
 }
 
 func extractCombatSubType(msg string, isSpellOrDot bool) string {
-	if strings.Contains(msg, "(Critical)") {
-		return "Critical"
+	trimmed := strings.TrimSpace(msg)
+	if !strings.HasSuffix(trimmed, ")") {
+		return ""
 	}
-	if idx := strings.LastIndex(msg, "("); idx != -1 {
-		if endIdx := strings.LastIndex(msg, ")"); endIdx > idx {
-			tag := strings.TrimSpace(msg[idx+1 : endIdx])
-			lower := strings.ToLower(tag)
-			if isSpellOrDot {
-				if lower == "critical" || lower == "crit" || strings.Contains(lower, "crit") {
-					return "Critical"
-				}
-			} else {
-				if lower == "strikethrough" || lower == "finishing blow" || lower == "double bow shot" || lower == "riposte" || lower == "flurry" || lower == "riposte strikethrough" {
-					return tag
-				}
-			}
+	idx := strings.LastIndex(trimmed, "(")
+	if idx == -1 {
+		return ""
+	}
+
+	tag := strings.TrimSpace(trimmed[idx+1 : len(trimmed)-1])
+	if tag == "" {
+		return ""
+	}
+
+	// Ignore numeric parentheticals (e.g., absorbed/overheal numbers)
+	isNumeric := true
+	for _, r := range tag {
+		if r < '0' || r > '9' {
+			isNumeric = false
+			break
 		}
 	}
-	return ""
+	if isNumeric {
+		return ""
+	}
+
+	lower := strings.ToLower(tag)
+	if lower == "crit" || lower == "critical" {
+		return "Critical"
+	}
+
+	// For spells/DoTs, keep any critical/twincast modifier tag
+	if isSpellOrDot {
+		if strings.Contains(lower, "crit") || strings.Contains(lower, "twincast") {
+			return tag
+		}
+		return ""
+	}
+
+	// For melee/ranged, return any trailing EQ combat modifier tag automatically
+	// (Crippling Blow, Triple Bow Shot, Headshot, Deadly Strike, Slay Undead, Flurry, Riposte, Strikethrough, etc.)
+	return tag
 }
 func extractHealTarget(msg string) string {
 	if strings.HasPrefix(msg, "You healed ") {
