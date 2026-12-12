@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EQ Legends Real-Time DPS Dashboard</title>
+    <style>
+        :root {
+            --bg-primary: #0f172a;
+            --bg-secondary: #1e293b;
+            --bg-card: #1e293b;
+            --border-color: #334155;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --accent-blue: #38bdf8;
+            --accent-green: #4ade80;
+            --accent-purple: #c084fc;
+            --accent-amber: #fbbf24;
+            --accent-red: #f87171;
+            --accent-teal: #2dd4bf;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+        }
+
+        body {
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            background-color: var(--bg-secondary);
+            padding: 15px 20px;
+            border-radius: 10px;
+            border: 1px solid var(--border-color);
+            gap: 15px;
+        }
+
+        .logo-area {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        h1 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            letter-spacing: -0.025em;
+        }
+
+        .status-badge {
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .status-live { background-color: rgba(74, 222, 128, 0.2); color: var(--accent-green); border: 1px solid var(--accent-green); }
+        .status-idle { background-color: rgba(251, 191, 36, 0.2); color: var(--accent-amber); border: 1px solid var(--accent-amber); }
+        .status-stopped { background-color: rgba(248, 113, 113, 0.2); color: var(--accent-red); border: 1px solid var(--accent-red); }
+        .status-review { background-color: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid #38bdf8; }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .input-group {
+            display: flex;
+            align-items: center;
+            background: var(--bg-primary);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 4px 8px;
+            gap: 6px;
+        }
+
+        .input-group label {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+        }
+
+        .input-group input {
+            background: transparent;
+            border: none;
+            color: var(--text-primary);
+            font-size: 0.85rem;
+            outline: none;
+            width: 90px;
+        }
+
+        button {
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            border: 1px solid var(--border-color);
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        button:hover {
+            background-color: var(--border-color);
+        }
+
+        button.primary { background-color: #0284c7; border-color: #0369a1; }
+        button.primary:hover { background-color: #0369a1; }
+        button.danger { background-color: #b91c1c; border-color: #991b1b; }
+        button.danger:hover { background-color: #991b1b; }
+
+        /* KPI Cards */
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 15px;
+        }
+
+        .kpi-card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .kpi-title {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        .kpi-value {
+            font-size: 1.5rem;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .kpi-sub {
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+        }
+
+        /* Main Content Grid */
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+
+        @media (max-width: 1024px) {
+            .main-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .panel {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .panel-title {
+            font-size: 1rem;
+            font-weight: 600;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 10px;
+        }
+
+        /* Stacked Bar */
+        .breakdown-bars {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .bar-container {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .bar-label-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.85rem;
+        }
+
+        .bar-track {
+            background-color: var(--bg-primary);
+            border-radius: 4px;
+            height: 12px;
+            overflow: hidden;
+            display: flex;
+        }
+
+        .bar-fill {
+            height: 100%;
+            transition: width 0.3s ease;
+        }
+
+        .fill-melee { background-color: var(--accent-blue); }
+        .fill-spell { background-color: var(--accent-purple); }
+        .fill-dot { background-color: var(--accent-amber); }
+        .fill-pet { background-color: var(--accent-green); }
+
+        /* Tables */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+        }
+
+        th, td {
+            text-align: left;
+            padding: 10px;
+            border-bottom: 1px solid var(--border-color);
+            font-variant-numeric: tabular-nums;
+        }
+
+        th {
+            color: var(--text-secondary);
+            font-weight: 600;
+        }
+
+        tr:hover {
+            background-color: rgba(255, 255, 255, 0.02);
+        }
+
+        .benchmark-modal {
+            margin-top: 10px;
+            display: flex;
+            gap: 10px;
+        }
+
+        .benchmark-modal input {
+            flex: 1;
+            background: var(--bg-primary);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 8px 12px;
+            color: var(--text-primary);
+            font-size: 0.85rem;
+        }
+
+        .collapse-arrow {
+            background: transparent;
+            border: none;
+            padding: 4px 6px;
+            margin-right: 6px;
+            cursor: pointer;
+            font-size: 0.85rem;
+            line-height: 1;
+            user-select: none;
+            color: var(--text-primary);
+        }
+
+        .collapse-arrow:hover {
+            background-color: rgba(255, 255, 255, 0.15);
+            border-radius: 3px;
+        }
+
+        .collapse-arrow:focus-visible {
+            outline: 2px solid var(--accent-teal);
+            outline-offset: 2px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Control Header -->
+        <header>
+            <div class="logo-area">
+                <h1>EQ Legends DPS</h1>
+                <span id="statusBadge" class="status-badge status-live">Live</span>
+            </div>
+            <div class="controls">
+                <div class="input-group">
+                    <label>Char</label>
+                    <input type="text" id="charInput" value="Ichur" onchange="updateChar()">
+                </div>
+                <div class="input-group">
+                    <label>Pet</label>
+                    <input type="text" id="petInput" value="" placeholder="Charm/Pet" onchange="updatePet()">
+                </div>
+                <div class="input-group">
+                    <label>Mode</label>
+                    <select id="modeSelect" onchange="updateMode()" style="background:transparent; color:#f8fafc; border:none; outline:none;">
+                        <option value="auto">Auto-Split</option>
+                        <option value="manual">Manual</option>
+                    </select>
+                </div>
+                <div class="input-group">
+                    <label>Start</label>
+                    <input type="datetime-local" id="startTimeInput" style="background:transparent; color:#f8fafc; border:1px solid #334155; padding:2px; border-radius:4px; font-size:0.75rem;">
+                </div>
+                <div class="input-group">
+                    <label>End</label>
+                    <input type="datetime-local" id="endTimeInput" style="background:transparent; color:#f8fafc; border:1px solid #334155; padding:2px; border-radius:4px; font-size:0.75rem;">
+                    <button onclick="applyTimeRange()" style="padding: 2px 6px; font-size: 0.75rem; margin-left: 4px;">Filter</button>
+                </div>
+                <div class="input-group">
+                    <label>Map Pet</label>
+                    <select id="mapPetSelect" style="background:transparent; color:#f8fafc; border:none; outline:none; font-size:0.85rem; width: 90px;">
+                        <option value="">Pet...</option>
+                    </select>
+                    <select id="mapOwnerSelect" style="background:transparent; color:#f8fafc; border:none; outline:none; font-size:0.85rem; width: 80px;">
+                        <option value="">Owner...</option>
+                    </select>
+                    <button onclick="assignPetOwner()" style="padding: 2px 6px; font-size: 0.75rem;">Link</button>
+                </div>
+                <button onclick="sendControl('start')">Start</button>
+                <button onclick="sendControl('stop')">Stop</button>
+                <button class="danger" onclick="sendControl('clear')">Clear</button>
+            </div>
+        </header>
+
+        <!-- KPI Cards -->
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <span class="kpi-title">Encounter DPS</span>
+                <span class="kpi-value" id="kpiEncounterDPS">0</span>
+                <span class="kpi-sub" id="kpiTotalDmg">Total: 0 dmg</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-title">10s Rolling DPS</span>
+                <span class="kpi-value" id="kpi10sDPS" style="color: var(--accent-blue);">0</span>
+                <span class="kpi-sub">Trailing 10s</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-title">30s Rolling DPS</span>
+                <span class="kpi-value" id="kpi30sDPS" style="color: var(--accent-purple);">0</span>
+                <span class="kpi-sub">Trailing 30s</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-title">Criticals</span>
+                <span class="kpi-value" id="kpiCrits" style="color: var(--accent-amber);">0</span>
+                <span class="kpi-sub">Crits landed</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-title">Procs / Resists</span>
+                <span class="kpi-value" id="kpiProcsResists" style="color: var(--accent-teal);">0 / 0</span>
+                <span class="kpi-sub">Procs & Resists</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-title">Incoming Dmg</span>
+                <span class="kpi-value" id="kpiIncoming" style="color: var(--accent-red);">0</span>
+                <span class="kpi-sub">Tanking Pressure</span>
+            </div>
+            <div class="kpi-card">
+                <span class="kpi-title">Duration</span>
+                <span class="kpi-value" id="kpiDuration">00:00</span>
+                <span class="kpi-sub" id="kpiHealing">Healing: 0</span>
+            </div>
+        </div>
+
+        <!-- Main Breakdown Panels -->
+        <div class="main-grid">
+            <!-- Damage Breakdown -->
+            <div class="panel">
+                <div class="panel-title">Damage Breakdown</div>
+                <div class="breakdown-bars" id="breakdownContainer">
+                    <!-- Populated via JS -->
+                </div>
+            </div>
+
+            <!-- Targets Table -->
+            <div class="panel">
+                <div class="panel-title">Encounter Targets</div>
+                <div style="overflow-x: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Target</th>
+                                <th>Damage</th>
+                                <th>%</th>
+                                <th>Max Hit</th>
+                                <th>Hits</th>
+                            </tr>
+                        </thead>
+                        <tbody id="targetsTableBody">
+                            <tr><td colspan="5" style="text-align: center; color: var(--text-secondary);">No combat activity yet</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Party / Players Comparison Panel -->
+        <div class="panel">
+            <div class="panel-title">Party / Player Comparison</div>
+            <div style="overflow-x: auto;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Player / Source</th>
+                            <th>Total Damage</th>
+                            <th>DPS</th>
+                            <th>Melee</th>
+                            <th>Spell</th>
+                            <th>DoT</th>
+                            <th>Pet</th>
+                            <th>Healing</th>
+                            <th>Max Hit</th>
+                        </tr>
+                    </thead>
+                    <tbody id="playersTableBody">
+                        <tr><td colspan="9" style="text-align: center; color: var(--text-secondary);">No party combat activity recorded yet</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Benchmarks Section -->
+        <div class="panel">
+            <div class="panel-title">Saved Benchmarks</div>
+            <div class="benchmark-modal">
+                <input type="text" id="benchmarkNote" placeholder="Benchmark note (e.g. Pre-epic weapon upgrade)">
+                <button class="primary" onclick="saveBenchmark()">Save Benchmark</button>
+            </div>
+            <div style="overflow-x: auto; margin-top: 10px;">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Note</th>
+                            <th>DPS</th>
+                            <th>Duration</th>
+                            <th>Timestamp</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="benchmarksTableBody">
+                        <tr><td colspan="6" style="text-align: center; color: var(--text-secondary);">No saved benchmarks</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const evtSource = new EventSource('/events');
+
+        evtSource.onmessage = function(event) {
+            const data = JSON.parse(event.data);
+            updateDashboard(data);
+        };
+
+        function updateDashboard(data) {
+            const badge = document.getElementById('statusBadge');
+            badge.innerText = data.status;
+            badge.className = 'status-badge status-' + data.status.toLowerCase();
+
+            document.getElementById('charInput').value = data.char_name;
+            document.getElementById('petInput').value = data.pet_name;
+            document.getElementById('modeSelect').value = data.mode;
+            if (data.filter_start) document.getElementById('startTimeInput').value = data.filter_start;
+            if (data.filter_end) document.getElementById('endTimeInput').value = data.filter_end;
+
+            document.getElementById('kpiEncounterDPS').innerText = Math.round(data.encounter_dps).toLocaleString();
+            document.getElementById('kpiTotalDmg').innerText = 'Total: ' + data.total_damage.toLocaleString() + ' dmg';
+            document.getElementById('kpi10sDPS').innerText = Math.round(data.rolling_10s_dps).toLocaleString();
+            document.getElementById('kpi30sDPS').innerText = Math.round(data.rolling_30s_dps).toLocaleString();
+            document.getElementById('kpiCrits').innerText = (data.criticals || 0).toLocaleString();
+            document.getElementById('kpiProcsResists').innerText = (data.procs || 0) + ' / ' + (data.resists || 0);
+            document.getElementById('kpiIncoming').innerText = (data.incoming_damage || 0).toLocaleString();
+            document.getElementById('kpiHealing').innerText = 'Healing: ' + (data.healing_done || 0).toLocaleString();
+            
+            const mins = Math.floor(data.duration_seconds / 60);
+            const secs = Math.floor(data.duration_seconds % 60);
+            document.getElementById('kpiDuration').innerText = String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+
+            const total = data.total_damage || 1;
+            const meleePct = (data.melee_damage / total) * 100;
+            const spellPct = (data.spell_damage / total) * 100;
+            const dotPct = (data.dot_damage / total) * 100;
+            const petPct = (data.pet_damage / total) * 100;
+
+            window.expandedSubs = window.expandedSubs || new Set();
+
+            function renderSubtypes(title, damage, subObj, total, categoryKey, fillClass) {
+                const pct = (damage / total) * 100;
+                let subsHTML = '';
+                const hasSubs = subObj && Object.keys(subObj).length > 0;
+                const isExpanded = window.expandedSubs.has(categoryKey);
+                
+                if (hasSubs) {
+                    subsHTML = `<div class="subtypes-list" id="subs-${categoryKey}" style="display: ${isExpanded ? 'block' : 'none'}; padding-left: 15px; margin-top: 6px; border-left: 2px solid var(--border-color);">`;
+                    for (const [st, amt] of Object.entries(subObj)) {
+                        const subPct = (amt / total) * 100;
+                        subsHTML += `
+                            <div class="bar-container" style="margin-top: 4px;">
+                                <div class="bar-label-row"><span style="font-size: 0.75rem; color: var(--text-secondary);">&bull; ${st}</span><span style="font-size: 0.75rem;">${amt.toLocaleString()} (${subPct.toFixed(1)}%)</span></div>
+                                <div class="bar-track" style="height: 4px;"><div class="bar-fill" style="width: ${subPct}%; background-color: var(--text-secondary);"></div></div>
+                            </div>
+                        `;
+                    }
+                    subsHTML += `</div>`;
+                }
+
+                return `
+                    <div class="bar-container">
+                        <div class="bar-label-row">
+                            <span>
+                                ${hasSubs ? `<button class="collapse-arrow" onclick="toggleSubs('${categoryKey}')" style="display:inline-block;background:transparent;border:none;padding:4px 6px;margin-right:6px;cursor:pointer;font-size:0.85rem;line-height:1;user-select:none;color:var(--text-primary);" id="arrow-${categoryKey}" type="button">${isExpanded ? '▼' : '▶'}</button>` : ''}
+                                ${title}
+                            </span>
+                            <span>${damage.toLocaleString()} (${pct.toFixed(1)}%)</span>
+                        </div>
+                        <div class="bar-track"><div class="bar-fill ${fillClass}" style="width: ${pct}%"></div></div>
+                        ${subsHTML}
+                    </div>
+                `;
+            }
+
+            window.toggleSubs = function(key) {
+                const el = document.getElementById('subs-' + key);
+                const arrow = document.getElementById('arrow-' + key);
+                if (!el) return;
+                if (el.style.display === 'none') {
+                    el.style.display = 'block';
+                    arrow.innerText = '▼';
+                    window.expandedSubs.add(key);
+                } else {
+                    el.style.display = 'none';
+                    arrow.innerText = '▶';
+                    window.expandedSubs.delete(key);
+                }
+            };
+
+            const breakdownHTML = `
+                ${renderSubtypes('Melee', data.melee_damage, data.melee_sub_types, total, 'melee', 'fill-melee')}
+                ${renderSubtypes('Spells/DD/DS', data.spell_damage, data.spell_sub_types, total, 'spell', 'fill-spell')}
+                ${renderSubtypes('DoTs', data.dot_damage, data.dot_sub_types, total, 'dot', 'fill-dot')}
+                <div class="bar-container">
+                    <div class="bar-label-row"><span>Pet</span><span>${data.pet_damage.toLocaleString()} (${petPct.toFixed(1)}%)</span></div>
+                    <div class="bar-track"><div class="bar-fill fill-pet" style="width: ${petPct}%"></div></div>
+                </div>
+            `;
+            document.getElementById('breakdownContainer').innerHTML = breakdownHTML;
+
+            const tbody = document.getElementById('targetsTableBody');
+            if (!data.targets || data.targets.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-secondary);">No combat activity yet</td></tr>';
+            } else {
+                tbody.innerHTML = data.targets.map(t => {
+                    const pct = ((t.total_damage / total) * 100).toFixed(1);
+                    const style = t.is_dead ? 'style="opacity: 0.6; color: var(--text-secondary);"' : '';
+                    return `
+                        <tr ${style}>
+                            <td><strong>${t.name}</strong> ${t.is_dead ? '<span style="font-size: 0.75rem; color: var(--text-secondary);">(Dead)</span>' : ''}</td>
+                            <td>${t.total_damage.toLocaleString()}</td>
+                            <td>${pct}%</td>
+                            <td>${t.max_hit.toLocaleString()}</td>
+                            <td>${t.hits}</td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+
+            window.lastData = data;
+            window.expandedPlayers = window.expandedPlayers || new Set();
+            window.togglePlayer = function(playerName) {
+                if (window.expandedPlayers.has(playerName)) {
+                    window.expandedPlayers.delete(playerName);
+                } else {
+                    window.expandedPlayers.add(playerName);
+                }
+                updateDashboard(window.lastData);
+            };
+
+            const pBody = document.getElementById('playersTableBody');
+            const petSelect = document.getElementById('mapPetSelect');
+            const ownerSelect = document.getElementById('mapOwnerSelect');
+            if (data.players) {
+                const currentPet = petSelect.value;
+                const currentOwner = ownerSelect.value;
+                const sortedPlayers = [...data.players].sort((a, b) => a.name.localeCompare(b.name));
+                const playerOptions = sortedPlayers.map(p => `<option value="${p.name}">${p.name}</option>`).join('');
+                
+                const newOwnerHTML = '<option value="">Owner...</option>' + playerOptions;
+                const petList = data.observed_pets && data.observed_pets.length > 0 ? data.observed_pets : sortedPlayers.map(p => p.name);
+                const petOptions = petList.map(pn => `<option value="${pn}">${pn}</option>`).join('');
+                const newPetHTML = '<option value="">Pet...</option>' + petOptions;
+
+                if (ownerSelect.innerHTML !== newOwnerHTML) {
+                    ownerSelect.innerHTML = newOwnerHTML;
+                    ownerSelect.value = currentOwner;
+                }
+                if (petSelect.innerHTML !== newPetHTML) {
+                    petSelect.innerHTML = newPetHTML;
+                    petSelect.value = currentPet;
+                }
+            }
+
+            if (!data.players || data.players.length === 0) {
+                pBody.innerHTML = '<tr><td colspan="9" style="text-align: center; color: var(--text-secondary);">No party combat activity recorded yet</td></tr>';
+            } else {
+                let html = '';
+                const sortedPlayers = [...data.players].sort((a, b) => b.total_damage - a.total_damage);
+                for (const p of sortedPlayers) {
+                    const pDps = Math.round(p.dps || 0);
+                    const pets = p.pets ? Object.values(p.pets) : [];
+                    const hasPets = pets.length > 0;
+                    const isExpanded = window.expandedPlayers && window.expandedPlayers.has(p.name);
+
+                    html += `
+                        <tr>
+                            <td>
+                                ${hasPets ? `<button class="collapse-arrow" onclick="togglePlayer('${p.name}')" style="display:inline-block;background:transparent;border:none;padding:4px 6px;margin-right:6px;cursor:pointer;font-size:0.85rem;line-height:1;user-select:none;color:var(--text-primary);" type="button">${isExpanded ? '▼' : '▶'}</button>` : ''}
+                                <strong>${p.name}</strong>
+                            </td>
+                            <td>${p.total_damage.toLocaleString()}</td>
+                            <td>${pDps.toLocaleString()}</td>
+                            <td>${p.melee_damage.toLocaleString()}</td>
+                            <td>${p.spell_damage.toLocaleString()}</td>
+                            <td>${p.dot_damage.toLocaleString()}</td>
+                            <td>${p.pet_damage.toLocaleString()}</td>
+                            <td>${(p.healing_done || 0).toLocaleString()}</td>
+                            <td>${p.max_hit.toLocaleString()}</td>
+                        </tr>
+                    `;
+
+                    if (hasPets && isExpanded) {
+                        for (const pet of pets.sort((a, b) => b.total_damage - a.total_damage)) {
+                            const petDps = Math.round(pet.dps || 0);
+                            html += `
+                                <tr style="background-color: rgba(255, 255, 255, 0.015);">
+                                    <td style="padding-left: 28px; color: var(--text-secondary);">
+                                        &bull; ${pet.name}
+                                    </td>
+                                    <td>${pet.total_damage.toLocaleString()}</td>
+                                    <td>${petDps.toLocaleString()}</td>
+                                    <td>${pet.melee_damage.toLocaleString()}</td>
+                                    <td>${pet.spell_damage.toLocaleString()}</td>
+                                    <td>${pet.dot_damage.toLocaleString()}</td>
+                                    <td>0</td>
+                                    <td>0</td>
+                                    <td>${pet.max_hit.toLocaleString()}</td>
+                                </tr>
+                            `;
+                        }
+                    }
+                }
+                pBody.innerHTML = html;
+            }
+
+            const bTable = document.getElementById('benchmarksTableBody');
+            if (!data.benchmarks || data.benchmarks.length === 0) {
+                bTable.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-secondary);">No saved benchmarks</td></tr>';
+            } else {
+                bTable.innerHTML = data.benchmarks.map(b => `
+                    <tr>
+                        <td>#${b.id}</td>
+                        <td>${b.note || '-'}</td>
+                        <td><strong>${Math.round(b.dps).toLocaleString()} DPS</strong></td>
+                        <td>${Math.round(b.duration_seconds)}s</td>
+                        <td>${new Date(b.timestamp).toLocaleTimeString()}</td>
+                        <td><button class="danger" style="padding: 2px 6px; font-size: 0.75rem;" onclick="deleteBenchmark(${b.id})">Delete</button></td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        function assignPetOwner() {
+            const petName = document.getElementById('mapPetSelect').value;
+            const ownerName = document.getElementById('mapOwnerSelect').value;
+            if (!petName || !ownerName) return;
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_pet_owner', pet_name: petName, owner_name: ownerName })
+            }).then(res => res.json()).then(data => updateDashboard(data));
+        }
+
+        function sendControl(action) {
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: action })
+            }).then(res => res.json()).then(data => updateDashboard(data));
+        }
+
+        function updateMode() {
+            const mode = document.getElementById('modeSelect').value;
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_mode', mode: mode })
+            });
+        }
+
+        function applyTimeRange() {
+            const startTime = document.getElementById('startTimeInput').value;
+            const endTime = document.getElementById('endTimeInput').value;
+            const mode = document.getElementById('modeSelect').value;
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_time_range', start_time: startTime, end_time: endTime, mode: mode })
+            }).then(res => res.json()).then(data => updateDashboard(data));
+        }
+
+        function updatePet() {
+            const pet = document.getElementById('petInput').value;
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_pet', pet_name: pet })
+            });
+        }
+
+        function updateChar() {
+            const char = document.getElementById('charInput').value;
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_char', char_name: char })
+            });
+        }
+
+        function saveBenchmark() {
+            const note = document.getElementById('benchmarkNote').value;
+            fetch('/api/benchmarks', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ note: note })
+            }).then(() => {
+                document.getElementById('benchmarkNote').value = '';
+            });
+        }
+
+        function deleteBenchmark(id) {
+            fetch('/api/benchmarks?id=' + id, {
+                method: 'DELETE'
+            });
+        }
+    </script>
+</body>
+</html>
