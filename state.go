@@ -314,6 +314,17 @@ func (s *State) ClearEncounter() {
 	s.startTime = time.Now()
 }
 
+func (s *State) RemovePlayer(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.players {
+		if strings.EqualFold(k, name) {
+			delete(s.players, k)
+			break
+		}
+	}
+}
+
 func (s *State) SetTimeRange(startTimeStr, endTimeStr string, mode string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -598,13 +609,17 @@ func (s *State) handleLineUnsafe(line string) {
 			pet.DotDamage += event.Amount
 		}
 		subLower := strings.ToLower(event.SubType)
-		if event.SubType != "" && subLower != "melee" && subLower != "spell" && subLower != "dot" && subLower != "crit" && subLower != "critical" {
+		if event.SubType != "" && subLower != "melee" && subLower != "spell" && subLower != "dot" {
+			label := event.SubType
+			if subLower == "crit" || subLower == "critical" {
+				label = "Critical"
+			}
 			if event.DamageType == "Melee" {
-				pet.MeleeSubTypes[event.SubType] += event.Amount
+				pet.MeleeSubTypes[label] += event.Amount
 			} else if event.DamageType == "Spell" {
-				pet.SpellSubTypes[event.SubType] += event.Amount
+				pet.SpellSubTypes[label] += event.Amount
 			} else if event.DamageType == "DoT" {
-				pet.DotSubTypes[event.SubType] += event.Amount
+				pet.DotSubTypes[label] += event.Amount
 			}
 		}
 	} else {
@@ -624,27 +639,31 @@ func (s *State) handleLineUnsafe(line string) {
 		}
 	}
 
-	// Subtype breakdown
+	// Subtype breakdown (keep "Critical" so it renders inside Melee, Spells, and DoTs dropdowns)
 	subLower := strings.ToLower(event.SubType)
-	if event.SubType != "" && subLower != "melee" && subLower != "spell" && subLower != "dot" && subLower != "incoming" && subLower != "heal" && subLower != "crit" && subLower != "critical" {
+	if event.SubType != "" && subLower != "melee" && subLower != "spell" && subLower != "dot" && subLower != "incoming" && subLower != "heal" {
+		label := event.SubType
+		if subLower == "crit" || subLower == "critical" {
+			label = "Critical"
+		}
 		if event.DamageType == "Melee" || event.DamageType == "Pet" {
 			if p.MeleeSubTypes == nil {
 				p.MeleeSubTypes = make(map[string]int64)
 			}
-			p.MeleeSubTypes[event.SubType] += event.Amount
-			s.meleeSubTypes[event.SubType] += event.Amount
+			p.MeleeSubTypes[label] += event.Amount
+			s.meleeSubTypes[label] += event.Amount
 		} else if event.DamageType == "Spell" {
 			if p.SpellSubTypes == nil {
 				p.SpellSubTypes = make(map[string]int64)
 			}
-			p.SpellSubTypes[event.SubType] += event.Amount
-			s.spellSubTypes[event.SubType] += event.Amount
+			p.SpellSubTypes[label] += event.Amount
+			s.spellSubTypes[label] += event.Amount
 		} else if event.DamageType == "DoT" {
 			if p.DotSubTypes == nil {
 				p.DotSubTypes = make(map[string]int64)
 			}
-			p.DotSubTypes[event.SubType] += event.Amount
-			s.dotSubTypes[event.SubType] += event.Amount
+			p.DotSubTypes[label] += event.Amount
+			s.dotSubTypes[label] += event.Amount
 		}
 	}
 
@@ -764,6 +783,9 @@ func (s *State) getSnapshotUnsafe() StateSnapshot {
 	sort.Slice(healTargetsSlice, func(i, j int) bool {
 		return healTargetsSlice[i].TotalDamage > healTargetsSlice[j].TotalDamage
 	})
+	if len(healTargetsSlice) > 20 {
+		healTargetsSlice = healTargetsSlice[:20]
+	}
 
 	// Build Players / PartyMembers slice with calculated DPS and deep-copied Pets
 	players := make([]*PlayerData, 0, len(s.players))

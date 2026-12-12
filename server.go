@@ -14,13 +14,14 @@ import (
 var webAssets embed.FS
 
 type ControlRequest struct {
-	Action    string `json:"action"` // "start", "stop", "clear", "set_mode", "set_pet", "set_char", "set_pet_owner", "set_time_range"
-	Mode      string `json:"mode"`
-	PetName   string `json:"pet_name"`
-	CharName  string `json:"char_name"`
-	OwnerName string `json:"owner_name"`
-	StartTime string `json:"start_time"`
-	EndTime   string `json:"end_time"`
+	Action     string `json:"action"` // "start", "stop", "clear", "set_mode", "set_pet", "set_char", "set_pet_owner", "set_time_range", "remove_player"
+	Mode       string `json:"mode"`
+	PetName    string `json:"pet_name"`
+	CharName   string `json:"char_name"`
+	OwnerName  string `json:"owner_name"`
+	PlayerName string `json:"player_name"`
+	StartTime  string `json:"start_time"`
+	EndTime    string `json:"end_time"`
 }
 
 type BenchmarkRequest struct {
@@ -109,6 +110,8 @@ func (s *State) controlHandler(w http.ResponseWriter, r *http.Request) {
 		s.SetPetOwner(req.PetName, req.OwnerName)
 	case "set_time_range":
 		s.SetTimeRange(req.StartTime, req.EndTime, req.Mode)
+	case "remove_player":
+		s.RemovePlayer(req.PlayerName)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

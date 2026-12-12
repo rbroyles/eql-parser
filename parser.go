@@ -287,7 +287,7 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 				Target:     target,
 				Amount:     amount,
 				DamageType: "Spell",
-				SubType:    "ds",
+				SubType:    "Damage Shield",
 			}, true
 		}
 	}
@@ -575,6 +575,9 @@ func extractPetOwner(name string) (string, bool) {
 }
 
 func extractCombatSubType(msg string, isSpellOrDot bool) string {
+	if strings.Contains(msg, "(Critical)") {
+		return "Critical"
+	}
 	if idx := strings.LastIndex(msg, "("); idx != -1 {
 		if endIdx := strings.LastIndex(msg, ")"); endIdx > idx {
 			tag := strings.TrimSpace(msg[idx+1 : endIdx])
@@ -584,17 +587,11 @@ func extractCombatSubType(msg string, isSpellOrDot bool) string {
 					return "Critical"
 				}
 			} else {
-				if lower == "critical" || lower == "crit" {
-					return "Critical"
-				}
 				if lower == "strikethrough" || lower == "finishing blow" || lower == "double bow shot" || lower == "riposte" || lower == "flurry" || lower == "riposte strikethrough" {
 					return tag
 				}
 			}
 		}
-	}
-	if strings.Contains(msg, "(Critical)") {
-		return "Critical"
 	}
 	return ""
 }

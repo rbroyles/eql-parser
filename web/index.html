@@ -169,7 +169,7 @@
         /* Main Content Grid */
         .main-grid {
             display: grid;
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
             gap: 20px;
         }
 
@@ -413,6 +413,26 @@
                     </table>
                 </div>
             </div>
+
+            <!-- Heal Targets -->
+            <div class="panel">
+                <div class="panel-title">Heal Targets</div>
+                <div style="overflow-x: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Target</th>
+                                <th>Total Healed</th>
+                                <th>Max Heal</th>
+                                <th>Heals</th>
+                            </tr>
+                        </thead>
+                        <tbody id="healTargetsTableBody">
+                            <tr><td colspan="5" style="text-align: center; color: var(--text-secondary);">No healing activity yet</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
 
         <!-- Party / Players Comparison Panel -->
@@ -587,6 +607,21 @@
                 }).join('');
             }
 
+            const healTbody = document.getElementById('healTargetsTableBody');
+            if (!data.heal_needed || data.heal_needed.length === 0) {
+                healTbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-secondary);">No healing activity yet</td></tr>';
+            } else {
+                const healedTotal = data.healing_done || 1; // Avoid divide by zero
+                healTbody.innerHTML = data.heal_needed.map(ht => `
+                    <tr>
+                        <td><strong>${ht.name}</strong></td>
+                        <td>${ht.total_damage.toLocaleString()}</td>
+                        <td>${ht.max_hit.toLocaleString()}</td>
+                        <td>${ht.hits}</td>
+                    </tr>
+                `).join('');
+            }
+
             window.lastData = data;
             window.expandedPlayers = window.expandedPlayers || new Set();
             window.togglePlayer = function(playerName) {
@@ -638,6 +673,7 @@
                             <td>
                                 ${hasPets ? `<button class="collapse-arrow" onclick="togglePlayer('${p.name}')" style="display:inline-block;background:transparent;border:none;padding:4px 6px;margin-right:6px;cursor:pointer;font-size:0.85rem;line-height:1;user-select:none;color:var(--text-primary);" type="button">${isExpanded ? '▼' : '▶'}</button>` : ''}
                                 <strong>${p.name}</strong>
+                                <button class="danger" style="background:transparent;border:none;cursor:pointer;font-size:0.85rem;padding:0 4px;margin-left:8px;color:var(--text-secondary);vertical-align:middle;" title="Remove player" onclick="removePlayer('${p.name}')">🗑</button>
                             </td>
                             <td>${p.total_damage.toLocaleString()}</td>
                             <td>${pDps.toLocaleString()}</td>
@@ -699,6 +735,14 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'set_pet_owner', pet_name: petName, owner_name: ownerName })
+            }).then(res => res.json()).then(data => updateDashboard(data));
+        }
+
+        function removePlayer(playerName) {
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'remove_player', player_name: playerName })
             }).then(res => res.json()).then(data => updateDashboard(data));
         }
 
