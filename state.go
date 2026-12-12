@@ -165,6 +165,7 @@ func NewStateManager(logPath, charName, petName string, port int, idleTimeoutSec
 		healTargets:   make(map[string]*TargetData),
 		players:       make(map[string]*PlayerData),
 		petOwners:     make(map[string]string),
+		charmedMobs:   make(map[string]string),
 		meleeSubTypes: make(map[string]int64),
 		spellSubTypes: make(map[string]int64),
 		dotSubTypes:   make(map[string]int64),
