@@ -1,5 +1,21 @@
 # Binaries
 eql-dps
+*.exe
+*.test
 
 # Logs and data
 *.txt
+*.bak
+testFiles/eqlog_*
+
+# The guide handed out with the program
+!README-players.txt
+
+# Built programs (attach these to a GitHub release instead)
+dist/
+
+# Personal settings from older versions (now kept in ~/.config/eql-dps)
+config.json
+enemies.json
+loadouts.json
+benchmarks.json

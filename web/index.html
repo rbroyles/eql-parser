@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <title>EQ Legends Real-Time DPS Dashboard</title>
     <style>
         :root {
@@ -60,6 +61,194 @@
             gap: 15px;
         }
 
+        .info-btn {
+            padding: 6px;
+            border-radius: 4px;
+            cursor: pointer;
+            color: var(--accent-blue);
+            transition: background-color 0.2s;
+        }
+
+        .info-btn:hover {
+            background-color: rgba(56, 189, 248, 0.15);
+        }
+
+        /* Info icon styles */
+        .info-icon {
+            cursor: pointer;
+            font-size: 1.2rem;
+            color: var(--accent-blue);
+            padding: 4px;
+            border-radius: 4px;
+            transition: all 0.2s;
+        }
+
+        .info-icon:hover {
+            background-color: rgba(56, 189, 248, 0.15);
+            color: var(--accent-blue);
+        }
+
+        /* Info panel styles */
+        .info-panel {
+            position: fixed;
+            top: 70px;
+            right: 20px;
+            width: 320px;
+            max-height: 80vh;
+            overflow-y: auto;
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 16px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            z-index: 100;
+            display: none;
+        }
+
+        .info-panel.active {
+            display: block;
+        }
+
+        .info-panel h3 {
+            font-size: 1rem;
+            color: var(--accent-blue);
+            margin-bottom: 10px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 8px;
+        }
+
+        .info-panel ul {
+            list-style: none;
+            padding-left: 0;
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+        }
+
+        .info-panel li {
+            margin-bottom: 8px;
+            line-height: 1.5;
+        }
+
+        .info-panel li strong {
+            color: var(--text-primary);
+        }
+
+        .info-close {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: transparent;
+            border: none;
+            color: var(--text-secondary);
+            font-size: 1.2rem;
+            cursor: pointer;
+            padding: 2px;
+        }
+
+        .info-close:hover {
+            color: var(--text-primary);
+        }
+
+        /* Time range picker */
+        .range-group { position: relative; }
+        .range-button {
+            background: transparent; border: none; color: var(--text-primary);
+            font-size: 0.8rem; padding: 0 2px; cursor: pointer; white-space: nowrap;
+        }
+        .range-button:hover { color: var(--accent-blue); background: transparent; }
+        .range-button.active { color: var(--accent-blue); font-weight: 600; }
+        .range-panel {
+            position: absolute; top: calc(100% + 6px); left: 0; z-index: 150;
+            display: none; flex-direction: column; gap: 10px;
+            width: 380px; padding: 14px;
+            background-color: var(--bg-card); border: 1px solid var(--border-color);
+            border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+        }
+        .range-panel.open { display: flex; }
+        .range-row { display: flex; align-items: center; gap: 8px; }
+        .range-label { width: 36px; font-size: 0.75rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
+        .range-day { flex: 1; font-size: 0.85rem; color: var(--text-primary); }
+        .cal { display: flex; flex-direction: column; gap: 6px; }
+        .cal-head { display: flex; align-items: center; justify-content: space-between; }
+        .cal-title { font-weight: 600; font-size: 0.9rem; }
+        .cal-nav { background: transparent; border: 1px solid var(--border-color); padding: 2px 10px; font-size: 1rem; line-height: 1.2; }
+        .cal-nav:disabled { opacity: 0.3; cursor: default; }
+        .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+        .cal-dow { text-align: center; font-size: 0.7rem; color: var(--text-secondary); padding: 2px 0; }
+        .cal-day {
+            text-align: center; padding: 6px 0; font-size: 0.85rem; border-radius: 4px;
+            background: transparent; border: 1px solid transparent; color: var(--text-secondary); opacity: 0.35;
+        }
+        .cal-day.has-log { opacity: 1; color: var(--text-primary); font-weight: 600; cursor: pointer; }
+        .cal-day.has-log:hover { border-color: var(--accent-blue); background: transparent; }
+        .cal-day.in-range { background: rgba(56, 189, 248, 0.18); }
+        .cal-day.range-end { background: var(--accent-blue); color: var(--bg-primary); }
+        .cal-day:disabled { cursor: default; }
+        .range-panel select, .range-panel input.range-time {
+            background: var(--bg-primary); color: var(--text-primary);
+            border: 1px solid var(--border-color); border-radius: 4px;
+            padding: 5px 6px; font-size: 0.85rem;
+        }
+        .range-panel select { flex: 1; min-width: 0; }
+        .range-panel input.range-time { width: 70px; font-family: monospace; text-align: center; }
+        .range-panel select:focus, .range-panel input.range-time:focus { outline: 2px solid var(--accent-blue); outline-offset: 0; }
+        .range-hint { font-size: 0.75rem; color: var(--text-secondary); }
+        .range-error { font-size: 0.8rem; color: var(--accent-red); min-height: 0; }
+        .range-error:empty { display: none; }
+        .range-actions { display: flex; align-items: center; gap: 8px; }
+        .range-link { background: transparent; border: none; color: var(--accent-blue); padding: 4px 0; cursor: pointer; font-size: 0.8rem; }
+        .range-apply { background: var(--accent-blue); color: var(--bg-primary); border-color: var(--accent-blue); font-weight: 600; }
+
+        .loadout-panel { width: 460px; }
+        .loadout-panel input.loadout-class { width: 0; flex: 1; min-width: 0; }
+        .loadout-panel input.loadout-text { flex: 1; }
+        .loadout-panel input.loadout-level { width: 80px; }
+        .loadout-panel input.loadout-class, .loadout-panel input.loadout-text, .loadout-panel input.loadout-level {
+            background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color);
+            border-radius: 4px; padding: 5px 6px; font-size: 0.85rem;
+        }
+        .loadout-panel .range-label { width: 56px; }
+        .loadout-tagrange { font-size: 0.8rem; color: var(--text-primary); display: block; line-height: 1.4; }
+        .loadout-tagrange input { margin: 0 6px 0 0; vertical-align: -2px; }
+        .range-row[hidden] { display: none; }
+        .loadout-tagrange[hidden] { display: none; }
+        #loadoutButton { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+
+        /* File browser */
+        .browse-backdrop {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.5);
+            display: none; align-items: flex-start; justify-content: center;
+            padding-top: 80px; z-index: 200;
+        }
+        .browse-backdrop.active { display: flex; }
+        .browse-panel {
+            width: 640px; max-width: calc(100vw - 40px); max-height: 70vh;
+            display: flex; flex-direction: column;
+            background-color: var(--bg-card); border: 1px solid var(--border-color);
+            border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+        }
+        .browse-head {
+            display: flex; align-items: center; gap: 8px;
+            padding: 12px 14px; border-bottom: 1px solid var(--border-color);
+        }
+        .browse-head input {
+            flex: 1; background: transparent; color: var(--text-primary);
+            border: 1px solid var(--border-color); border-radius: 4px;
+            padding: 4px 8px; font-size: 0.85rem; font-family: monospace;
+        }
+        .browse-list { overflow-y: auto; padding: 6px 0; }
+        .browse-item {
+            display: flex; justify-content: space-between; gap: 12px;
+            padding: 6px 14px; cursor: pointer; font-size: 0.85rem;
+            color: var(--text-secondary);
+        }
+        .browse-item:hover { background-color: rgba(56, 189, 248, 0.12); color: var(--text-primary); }
+        .browse-item.dir { color: var(--accent-blue); }
+        .browse-item.eqlog { color: var(--text-primary); font-weight: 600; }
+        .browse-meta { color: var(--text-secondary); font-weight: 400; white-space: nowrap; }
+        .browse-empty, .browse-error { padding: 14px; font-size: 0.85rem; color: var(--text-secondary); }
+        .browse-error { color: var(--accent-red); }
+
         h1 {
             font-size: 1.25rem;
             font-weight: 700;
@@ -77,6 +266,7 @@
         .status-live { background-color: rgba(74, 222, 128, 0.2); color: var(--accent-green); border: 1px solid var(--accent-green); }
         .status-idle { background-color: rgba(251, 191, 36, 0.2); color: var(--accent-amber); border: 1px solid var(--accent-amber); }
         .status-stopped { background-color: rgba(248, 113, 113, 0.2); color: var(--accent-red); border: 1px solid var(--accent-red); }
+        .status-empty { background-color: rgba(148, 163, 184, 0.2); color: var(--text-secondary); border: 1px solid var(--text-secondary); }
         .status-review { background-color: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid #38bdf8; }
 
         .controls {
@@ -194,7 +384,22 @@
             font-weight: 600;
             border-bottom: 1px solid var(--border-color);
             padding-bottom: 10px;
+            display: flex;
+            align-items: baseline;
+            gap: 4px;
         }
+        .panel-collapse {
+            margin-left: auto; align-self: center; background: transparent; border: none;
+            color: var(--text-secondary); font-size: 0.9rem; padding: 2px 6px; line-height: 1;
+        }
+        .panel-collapse:hover { background: transparent; color: var(--text-primary); }
+        .panel.collapsed { gap: 0; }
+        .panel.collapsed > :not(.panel-title) { display: none !important; }
+        .panel.collapsed > .panel-title { border-bottom: none; padding-bottom: 0; }
+        .panel[data-block], .main-grid[data-block] { margin-bottom: 20px; }
+        .panel-move { background: transparent; border: none; color: var(--text-secondary); font-size: 0.75rem; padding: 2px 4px; line-height: 1; align-self: center; }
+        .panel-move:hover { background: transparent; color: var(--text-primary); }
+        .panel-move:disabled { opacity: 0.25; cursor: default; }
 
         /* Stacked Bar */
         .breakdown-bars {
@@ -252,25 +457,96 @@
             font-weight: 600;
         }
 
+        .targets-scroll { overflow: auto; max-height: 520px; }
+        .targets-scroll[hidden], #encountersView[hidden] { display: none; }
+        .tab-head { display: flex; gap: 4px; padding-bottom: 0; }
+        .tab {
+            background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+            padding: 4px 8px 8px; font-size: 1rem; font-weight: 600; color: var(--text-secondary);
+        }
+        .tab:hover { background: transparent; color: var(--text-primary); }
+        .tab.active { color: var(--text-primary); border-bottom-color: var(--accent-blue); }
+        .mob-search {
+            background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color);
+            border-radius: 6px; padding: 6px 10px; font-size: 0.85rem; width: 100%;
+        }
+        .mob-search:focus { outline: 2px solid var(--accent-blue); outline-offset: 0; }
+        .encounter-list { display: flex; flex-direction: column; max-height: 520px; overflow-y: auto; }
+        .enc-row {
+            display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; text-align: left;
+            padding: 8px 6px; border: none; border-bottom: 1px solid var(--border-color); border-radius: 0;
+            background: transparent; color: var(--text-primary); cursor: pointer; font-weight: 400; width: 100%;
+        }
+        .enc-row:hover { background: rgba(255, 255, 255, 0.03); }
+        .enc-row.selected { background: rgba(56, 189, 248, 0.12); box-shadow: inset 3px 0 0 var(--accent-blue); }
+        .enc-name { font-weight: 600; font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .enc-more { color: var(--text-secondary); font-weight: 400; }
+        .enc-dps { text-align: right; font-weight: 600; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+        .enc-meta { font-size: 0.75rem; color: var(--text-secondary); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+        .enc-party { text-align: right; font-size: 0.75rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+        .enc-live { font-size: 0.65rem; font-weight: 700; color: var(--accent-green); border: 1px solid var(--accent-green); border-radius: 3px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
+        .enc-loadout {
+            background: transparent; color: var(--text-secondary); border: 1px solid var(--border-color);
+            border-radius: 4px; font-size: 0.72rem; padding: 1px 2px; max-width: 170px;
+        }
+        .enc-empty { padding: 14px 4px; font-size: 0.85rem; color: var(--text-secondary); }
+        .encounter-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 0.75rem; color: var(--text-secondary); }
+        .split-setting input { width: 52px; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px; padding: 2px 4px; margin: 0 2px; }
+        .targets-scroll th, .targets-scroll td { padding: 8px 6px; }
+        .party-scroll { max-height: 560px; }
+        .wide-grid { grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); }
+        .xp-scroll { overflow: auto; max-height: 420px; }
+        .xp-scroll th { position: sticky; top: 0; background-color: var(--bg-card); z-index: 1; }
+        .xp-scroll th, .xp-scroll td { padding: 7px 6px; }
+        .xp-table tr.session-row td { font-weight: 600; }
+        .xp-table tr.zone-row td:first-child { padding-left: 24px; color: var(--text-secondary); }
+        .xp-table tr[data-review], .bests-table [data-review] { cursor: pointer; }
+        .xp-table tr[data-review]:hover { background: rgba(56, 189, 248, 0.08); }
+        .xp-table tr.selected, .bests-table td.selected { background: rgba(56, 189, 248, 0.14); }
+        .xp-sub { display: block; font-size: 0.7rem; color: var(--text-secondary); font-weight: 400; }
+        .bests-table td.rec { font-variant-numeric: tabular-nums; }
+        .bests-table td.rec[data-review]:hover { color: var(--accent-blue); }
+        .bests-kind { font-size: 0.7rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
+        .death-panel { margin-bottom: 20px; border-color: rgba(248, 113, 113, 0.5); }
+        .death-panel[hidden] { display: none; }
+        .death { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border-color); }
+        .death:last-child { border-bottom: none; }
+        .death-head { font-weight: 600; margin-bottom: 6px; }
+        .death-stat { font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 4px; }
+        .death-src { display: flex; justify-content: space-between; font-size: 0.8rem; padding: 2px 0; }
+        .death-lines { max-height: 260px; overflow-y: auto; font-family: monospace; font-size: 0.75rem; }
+        .death-line { display: flex; gap: 8px; padding: 1px 0; color: var(--text-secondary); }
+        .death-line .amt { min-width: 52px; text-align: right; color: var(--accent-red); font-weight: 600; }
+        .death-line.heal .amt { color: var(--accent-green); }
+        .death-line.last { color: var(--text-primary); }
+        .enc-dead { margin-left: 6px; font-size: 0.8rem; }
+        .party-scroll th, .party-scroll td { padding: 10px; }
+        .targets-scroll thead th { position: sticky; top: 0; background-color: var(--bg-card); z-index: 1; }
+        .proc-tag {
+            display: inline-block; font-size: 0.6rem; font-weight: 700; letter-spacing: 0.05em;
+            padding: 0 4px; margin-right: 5px; border-radius: 3px; vertical-align: 1px;
+            color: var(--accent-amber); border: 1px solid var(--accent-amber);
+        }
+        .row-action {
+            background: transparent; border: none; cursor: pointer; font-size: 0.85rem;
+            padding: 2px 4px; margin-left: 6px; color: var(--text-secondary); vertical-align: middle;
+            opacity: 0.6;
+        }
+        .row-action:hover { opacity: 1; background: transparent; color: var(--text-primary); }
+        .enemy-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 10px; }
+        .enemy-list:empty { display: none; }
+        .enemy-chip {
+            display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px;
+            border: 1px solid var(--border-color); border-radius: 999px; color: var(--text-primary);
+        }
+        .enemy-chip button { background: transparent; border: none; padding: 0 4px; color: var(--text-secondary); font-size: 0.9rem; cursor: pointer; }
+        .enemy-chip button:hover { color: var(--accent-red); background: transparent; }
+        .panel-count { font-size: 0.75rem; font-weight: 400; color: var(--text-secondary); margin-left: 6px; }
+
         tr:hover {
             background-color: rgba(255, 255, 255, 0.02);
         }
 
-        .benchmark-modal {
-            margin-top: 10px;
-            display: flex;
-            gap: 10px;
-        }
-
-        .benchmark-modal input {
-            flex: 1;
-            background: var(--bg-primary);
-            border: 1px solid var(--border-color);
-            border-radius: 6px;
-            padding: 8px 12px;
-            color: var(--text-primary);
-            font-size: 0.85rem;
-        }
 
         .collapse-arrow {
             background: transparent;
@@ -301,16 +577,65 @@
         <header>
             <div class="logo-area">
                 <h1>EQ Legends DPS</h1>
+                <button class="info-btn" onclick="toggleInfoPanel()" title="How to use this dashboard">ℹ</button>
                 <span id="statusBadge" class="status-badge status-live">Live</span>
+            </div>
+            <div class="controls">
+                <div class="input-group">
+                    <label>Log File</label>
+                    <input type="text" id="logPathInput" placeholder="/path/to/eqlog_Name_server.txt" style="width: 300px;" onkeydown="if (event.key === 'Enter') loadFile()">
+                    <button onclick="openBrowser()" style="padding: 2px 6px; font-size: 0.75rem; margin-left: 4px;">Browse…</button>
+                    <button onclick="loadFile()" style="padding: 2px 6px; font-size: 0.75rem; margin-left: 4px;">Load</button>
+                </div>
             </div>
             <div class="controls">
                 <div class="input-group">
                     <label>Char</label>
                     <input type="text" id="charInput" value="Ichur" onchange="updateChar()">
                 </div>
-                <div class="input-group">
-                    <label>Pet</label>
-                    <input type="text" id="petInput" value="" placeholder="Charm/Pet" onchange="updatePet()">
+                <div class="input-group range-group" id="loadoutGroup">
+                    <label>Loadout</label>
+                    <button type="button" id="loadoutButton" class="range-button" onclick="toggleLoadoutPanel()" aria-haspopup="dialog" aria-expanded="false">Set loadout ▾</button>
+                    <div id="loadoutPanel" class="range-panel loadout-panel" role="dialog" aria-label="Your loadout">
+                        <div class="range-row" id="loadoutSavedRow">
+                            <span class="range-label">Saved</span>
+                            <select id="loadoutSaved" onchange="fillLoadoutForm(parseInt(this.value, 10))"></select>
+                        </div>
+                        <div class="range-row">
+                            <span class="range-label">Classes</span>
+                            <input type="text" id="loadoutClass1" class="loadout-class" list="classList" placeholder="Class 1" autocomplete="off">
+                            <input type="text" id="loadoutClass2" class="loadout-class" list="classList" placeholder="Class 2" autocomplete="off">
+                            <input type="text" id="loadoutClass3" class="loadout-class" list="classList" placeholder="Class 3" autocomplete="off">
+                        </div>
+                        <div class="range-row">
+                            <span class="range-label">Weapon</span>
+                            <input type="text" id="loadoutWeapon" class="loadout-text" placeholder="e.g. Bloodmoon" autocomplete="off">
+                        </div>
+                        <div class="range-row">
+                            <span class="range-label">Level</span>
+                            <input type="number" id="loadoutLevel" class="loadout-level" min="1" max="999" placeholder="—">
+                        </div>
+                        <div class="range-row">
+                            <span class="range-label">Notes</span>
+                            <input type="text" id="loadoutNotes" class="loadout-text" placeholder="Exaltations, AAs, anything else" autocomplete="off">
+                        </div>
+                        <label class="loadout-tagrange" id="loadoutTagRangeRow" hidden>
+                            <input type="checkbox" id="loadoutTagRange"><span>Also tag the fights in the reviewed range (<span id="loadoutRangeText"></span>)</span>
+                        </label>
+                        <div class="range-hint">Fights from now on are tagged with this loadout. You can retag a single fight from its row in Encounters.</div>
+                        <div id="loadoutError" class="range-error" role="alert"></div>
+                        <div class="range-actions">
+                            <span style="flex: 1;"></span>
+                            <button type="button" onclick="closeLoadoutPanel()">Cancel</button>
+                            <button type="button" class="range-apply" id="loadoutApply" onclick="applyLoadout()">Use loadout</button>
+                        </div>
+                    </div>
+                    <datalist id="classList">
+                        <option value="Bard"><option value="Beastlord"><option value="Berserker"><option value="Cleric">
+                        <option value="Druid"><option value="Enchanter"><option value="Magician"><option value="Monk">
+                        <option value="Necromancer"><option value="Paladin"><option value="Ranger"><option value="Rogue">
+                        <option value="Shadow Knight"><option value="Shaman"><option value="Warrior"><option value="Wizard">
+                    </datalist>
                 </div>
                 <div class="input-group">
                     <label>Mode</label>
@@ -319,14 +644,37 @@
                         <option value="manual">Manual</option>
                     </select>
                 </div>
-                <div class="input-group">
-                    <label>Start</label>
-                    <input type="datetime-local" id="startTimeInput" style="background:transparent; color:#f8fafc; border:1px solid #334155; padding:2px; border-radius:4px; font-size:0.75rem;">
-                </div>
-                <div class="input-group">
-                    <label>End</label>
-                    <input type="datetime-local" id="endTimeInput" style="background:transparent; color:#f8fafc; border:1px solid #334155; padding:2px; border-radius:4px; font-size:0.75rem;">
-                    <button onclick="applyTimeRange()" style="padding: 2px 6px; font-size: 0.75rem; margin-left: 4px;">Filter</button>
+                <div class="input-group range-group" id="rangeGroup">
+                    <label>Range</label>
+                    <button type="button" id="rangeButton" class="range-button" onclick="toggleRangePanel()" aria-haspopup="dialog" aria-expanded="false">Whole log ▾</button>
+                    <div id="rangePanel" class="range-panel" role="dialog" aria-label="Review a time range">
+                        <div class="cal">
+                            <div class="cal-head">
+                                <button type="button" class="cal-nav" id="calPrev" onclick="shiftMonth(-1)" aria-label="Previous month with logs">‹</button>
+                                <span id="calTitle" class="cal-title"></span>
+                                <button type="button" class="cal-nav" id="calNext" onclick="shiftMonth(1)" aria-label="Next month with logs">›</button>
+                            </div>
+                            <div class="cal-grid" id="calGrid" role="grid"></div>
+                        </div>
+                        <div class="range-row">
+                            <span class="range-label">From</span>
+                            <span id="rangeFromDayLabel" class="range-day"></span>
+                            <input type="text" id="rangeFromTime" class="range-time" placeholder="HH:MM" autocomplete="off" spellcheck="false">
+                        </div>
+                        <div class="range-row">
+                            <span class="range-label">To</span>
+                            <span id="rangeToDayLabel" class="range-day"></span>
+                            <input type="text" id="rangeToTime" class="range-time" placeholder="HH:MM" autocomplete="off" spellcheck="false">
+                        </div>
+                        <div class="range-hint">Click a day, or a second day for a range past midnight. Times are 24-hour (20:15 or 2015); the To minute is included.</div>
+                        <div id="rangeError" class="range-error" role="alert"></div>
+                        <div class="range-actions">
+                            <button type="button" class="range-link" onclick="applyRange(true)">Whole log</button>
+                            <span style="flex: 1;"></span>
+                            <button type="button" onclick="closeRangePanel()">Cancel</button>
+                            <button type="button" id="rangeApply" class="range-apply" onclick="applyRange(false)">Apply</button>
+                        </div>
+                    </div>
                 </div>
                 <div class="input-group">
                     <label>Map Pet</label>
@@ -362,16 +710,6 @@
                 <span class="kpi-sub">Trailing 30s</span>
             </div>
             <div class="kpi-card">
-                <span class="kpi-title">Criticals</span>
-                <span class="kpi-value" id="kpiCrits" style="color: var(--accent-amber);">0</span>
-                <span class="kpi-sub">Crits landed</span>
-            </div>
-            <div class="kpi-card">
-                <span class="kpi-title">Procs / Resists</span>
-                <span class="kpi-value" id="kpiProcsResists" style="color: var(--accent-teal);">0 / 0</span>
-                <span class="kpi-sub">Procs & Resists</span>
-            </div>
-            <div class="kpi-card">
                 <span class="kpi-title">Incoming Dmg</span>
                 <span class="kpi-value" id="kpiIncoming" style="color: var(--accent-red);">0</span>
                 <span class="kpi-sub">Tanking Pressure</span>
@@ -384,9 +722,15 @@
         </div>
 
         <!-- Main Breakdown Panels -->
-        <div class="main-grid">
+        <!-- Death recap: shown while reviewing a fight you died in -->
+        <div class="panel death-panel" id="deathPanel" hidden>
+            <div class="panel-title">💀 Death recap <span id="deathCount" class="panel-count"></span></div>
+            <div id="deathList"></div>
+        </div>
+
+        <div class="main-grid" data-block="main">
             <!-- Damage Breakdown -->
-            <div class="panel">
+            <div class="panel" data-panel="breakdown">
                 <div class="panel-title">Damage Breakdown</div>
                 <div class="breakdown-bars" id="breakdownContainer">
                     <!-- Populated via JS -->
@@ -394,30 +738,44 @@
             </div>
 
             <!-- Targets Table -->
-            <div class="panel">
-                <div class="panel-title">Encounter Targets</div>
-                <div style="overflow-x: auto;">
+            <div class="panel" data-panel="encounters">
+                <div class="panel-title tab-head" role="tablist">
+                    <button type="button" class="tab active" id="tabEncounters" role="tab" aria-selected="true" onclick="showTab('encounters')">Encounters <span id="encountersCount" class="panel-count"></span></button>
+                    <button type="button" class="tab" id="tabTargets" role="tab" aria-selected="false" onclick="showTab('targets')">Targets <span id="targetsCount" class="panel-count"></span></button>
+                </div>
+                <input type="search" id="mobSearch" class="mob-search" placeholder="Search mobs or loadouts…" autocomplete="off" spellcheck="false">
+                <div id="encountersView">
+                    <div id="encounterList" class="encounter-list"></div>
+                    <div class="encounter-foot">
+                        <button type="button" id="encountersMore" class="range-link" onclick="loadEncounters(true)" hidden>Show more</button>
+                        <label class="split-setting" title="Combat lines further apart than this start a new encounter">New fight after
+                            <input type="number" id="splitSeconds" min="1" max="600" step="1"> s quiet</label>
+                    </div>
+                </div>
+                <div class="targets-scroll" id="targetsView" hidden>
                     <table>
                         <thead>
                             <tr>
                                 <th>Target</th>
-                                <th>Damage</th>
-                                <th>%</th>
+                                <th title="Damage the party did to this mob">Damage</th>
+                                <th title="Damage per second from the first hit to the kill (or the latest hit)">DPS</th>
+                                <th title="First hit to kill">Time</th>
                                 <th>Max Hit</th>
                                 <th>Hits</th>
+                                <th title="Share of your spells and procs this mob resisted (spells that do no damage aren't seen when they land)">Resisted</th>
                             </tr>
                         </thead>
                         <tbody id="targetsTableBody">
-                            <tr><td colspan="5" style="text-align: center; color: var(--text-secondary);">No combat activity yet</td></tr>
+                            <tr><td colspan="7" style="text-align: center; color: var(--text-secondary);">No combat activity yet</td></tr>
                         </tbody>
                     </table>
                 </div>
             </div>
 
             <!-- Heal Targets -->
-            <div class="panel">
-                <div class="panel-title">Heal Targets</div>
-                <div style="overflow-x: auto;">
+            <div class="panel" data-panel="heals">
+                <div class="panel-title">Heal Targets <span id="healCount" class="panel-count"></span></div>
+                <div class="targets-scroll">
                     <table>
                         <thead>
                             <tr>
@@ -436,9 +794,10 @@
         </div>
 
         <!-- Party / Players Comparison Panel -->
-        <div class="panel">
+        <div class="panel party-panel" data-panel="party" data-block="party">
             <div class="panel-title">Party / Player Comparison</div>
-            <div style="overflow-x: auto;">
+            <div id="enemyList" class="enemy-list"></div>
+            <div class="targets-scroll party-scroll">
                 <table>
                     <thead>
                         <tr>
@@ -460,30 +819,86 @@
             </div>
         </div>
 
-        <!-- Benchmarks Section -->
-        <div class="panel">
-            <div class="panel-title">Saved Benchmarks</div>
-            <div class="benchmark-modal">
-                <input type="text" id="benchmarkNote" placeholder="Benchmark note (e.g. Pre-epic weapon upgrade)">
-                <button class="primary" onclick="saveBenchmark()">Save Benchmark</button>
+        <div class="main-grid wide-grid" data-block="extras">
+            <!-- Experience -->
+            <div class="panel" data-panel="experience">
+                <div class="panel-title">Experience <span class="panel-count" id="sessionCount"></span></div>
+                <div class="xp-scroll">
+                    <table class="xp-table">
+                        <thead>
+                            <tr>
+                                <th>Session / zone</th>
+                                <th>Level</th>
+                                <th title="Time in the session or zone">Time</th>
+                                <th title="Experience gained, as % of a level">XP</th>
+                                <th>XP / hr</th>
+                                <th>Kills / hr</th>
+                                <th title="Deaths">💀</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sessionsBody"><tr><td colspan="7" class="enc-empty">No sessions yet.</td></tr></tbody>
+                    </table>
+                </div>
+                <div class="range-hint">A session starts when you log in or after 30 minutes with nothing in the log. Click a row to review that stretch.</div>
             </div>
-            <div style="overflow-x: auto; margin-top: 10px;">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Note</th>
-                            <th>DPS</th>
-                            <th>Duration</th>
-                            <th>Timestamp</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody id="benchmarksTableBody">
-                        <tr><td colspan="6" style="text-align: center; color: var(--text-secondary);">No saved benchmarks</td></tr>
-                    </tbody>
-                </table>
+
+            <!-- Personal bests -->
+            <div class="panel" data-panel="bests">
+                <div class="panel-title">Personal bests <span class="panel-count">your damage only, by loadout</span></div>
+                <div class="xp-scroll">
+                    <table class="bests-table">
+                        <thead>
+                            <tr>
+                                <th>Loadout</th>
+                                <th></th>
+                                <th title="Your best 10-second stretch (you and your pets)">10s DPS</th>
+                                <th title="Your best 30-second stretch (you and your pets)">30s DPS</th>
+                                <th title="Your biggest single hit">Biggest hit</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bestsBody"><tr><td colspan="5" class="enc-empty">No fights yet.</td></tr></tbody>
+                    </table>
+                </div>
+                <div class="range-hint">Solo and group fights are kept apart, so group buffs don't set your solo records. Click a number to open that fight.</div>
             </div>
+        </div>
+
+        <!-- File Browser -->
+        <div id="browseBackdrop" class="browse-backdrop" onclick="if (event.target === this) closeBrowser()">
+            <div class="browse-panel" role="dialog" aria-label="Choose a log file">
+                <div class="browse-head">
+                    <button id="browseUp" onclick="browseTo(browseState.parent)" title="Up one folder" style="padding: 2px 8px;">↑</button>
+                    <input type="text" id="browseDir" onkeydown="if (event.key === 'Enter') browseTo(this.value)">
+                    <button onclick="closeBrowser()" class="info-close" style="position: static;" aria-label="Close">×</button>
+                </div>
+                <div id="browseList" class="browse-list"></div>
+            </div>
+        </div>
+
+        <!-- Usage Info Panel -->
+        <div id="infoPanel" class="info-panel">
+            <button class="info-close" onclick="toggleInfoPanel()" aria-label="Close">×</button>
+            <h3>How to Use This Dashboard</h3>
+            <ul>
+                <li><strong>Load a File:</strong> Press <code>Browse…</code> and click your log file (EQ logs like <code>eqlog_Name_server.txt</code> are highlighted), or paste its full path and press <code>Load</code>. The character name is taken from the file name. The whole file is parsed up front so you can review it; the last file you loaded is reopened next time the app starts.</li>
+                <li><strong>Live Parsing Mode:</strong> Press <code>Clear</code> then <code>Start</code> to begin real-time parsing from the current position in the log.</li>
+                <li><strong>Date/Time Filter:</strong> Click <code>Range</code>, pick the From and To day, type the times (24-hour, e.g. 20:15), and press <code>Apply</code> or Enter to review just that slice, such as one boss fight. The To minute is included. <code>Whole log</code> (or <code>Clear</code>) goes back to everything.</li>
+                <li><strong>Enemies in the party list:</strong> If a named NPC (say Trakanon) shows up as a player, press <code>🎯</code> on its row. It's counted as an enemy from then on, including next time you start the app; press <code>×</code> on its name above the table to undo. For another player's pet, use Map Pet instead.</li>
+                <li><strong>Pet Mapping:</strong> Use the "Map Pet" controls with "Link" to associate observed pets with their owners for accurate DPS attribution.</li>
+                <li><strong>Encounters:</strong> Every fight in the log is listed under <code>Encounters</code>, newest first. A fight ends after a few seconds with no combat (set at the bottom of the list, 7 by default). Click a fight to review just that fight; click it again to go back. The search box finds fights by mob or loadout across the whole log.</li>
+                <li><strong>Deaths:</strong> Fights where you died show 💀. Click one to see a death recap: who hit you, for how much, and the heals you got in the last 15 seconds.</li>
+                <li><strong>Experience:</strong> Each play session, split by zone, with XP gained, XP and kills per hour, level and deaths. A session starts when you log in or after 30 minutes with nothing in the log.</li>
+                <li><strong>Personal bests:</strong> Your best 10- and 30-second DPS and biggest hit for each loadout, with solo and group fights kept apart. Only your damage (and your pets') counts.</li>
+                <li><strong>Loadout:</strong> Set your classes, weapon, level and notes under <code>Loadout</code>. Fights from then on are tagged with it. To tag older fights, review a range first and tick "Also tag…", or pick a loadout on a fight's row.</li>
+                <li><strong>Operating Mode:</strong> <code>Auto-Split</code> starts the totals fresh for each new fight while following the log live. <code>Manual</code> keeps adding up from when you press <code>Start</code> until <code>Stop</code>.</li>
+                <li><strong>Controls:</strong> 
+                    <ul>
+                        <li><code>Start</code> - Begin parsing and updating in real-time</li>
+                        <li><code>Stop</code> - Pause live updates while keeping data</li>
+                        <li><code>Clear</code> - Reset filters and start a fresh live encounter</li>
+                    </ul>
+                </li>
+            </ul>
         </div>
     </div>
 
@@ -495,23 +910,79 @@
             updateDashboard(data);
         };
 
+        // Live updates arrive 4 times a second. Rebuilding a table each time
+        // replaced its buttons mid-click, so clicks got lost. These sections
+        // now skip the rebuild when their content hasn't changed.
+        (function skipUnchangedRebuilds() {
+            const native = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+            const ids = ['breakdownContainer', 'targetsTableBody', 'healTargetsTableBody', 'playersTableBody'];
+            for (const id of ids) {
+                const el = document.getElementById(id);
+                if (!el) continue;
+                Object.defineProperty(el, 'innerHTML', {
+                    get() { return native.get.call(this); },
+                    set(html) {
+                        if (this._lastHTML === html) return;
+                        this._lastHTML = html;
+                        native.set.call(this, html);
+                    },
+                });
+            }
+        })();
+
+        // Expand/collapse arrows act on press, so a live update arriving
+        // between press and release can't swallow the click. Keyboard
+        // activation (Enter/Space) arrives as a click with detail 0.
+        function handleToggle(btn) {
+            if (btn.dataset.toggleSub) toggleSubs(btn.dataset.toggleSub);
+            else if (btn.dataset.togglePlayer) togglePlayer(btn.dataset.togglePlayer);
+        }
+        document.addEventListener('pointerdown', e => {
+            if (e.button !== 0) return;
+            const btn = e.target.closest('[data-toggle-sub], [data-toggle-player]');
+            if (!btn) return;
+            e.preventDefault();
+            handleToggle(btn);
+        });
+        document.addEventListener('click', e => {
+            const btn = e.target.closest('[data-toggle-sub], [data-toggle-player]');
+            if (btn && e.detail === 0) handleToggle(btn);
+        });
+
+        function escapeHtml(text) {
+            return String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+        }
+
         function updateDashboard(data) {
             const badge = document.getElementById('statusBadge');
             badge.innerText = data.status;
             badge.className = 'status-badge status-' + data.status.toLowerCase();
 
-            document.getElementById('charInput').value = data.char_name;
-            document.getElementById('petInput').value = data.pet_name;
+            const charInput = document.getElementById('charInput');
+            if (document.activeElement !== charInput) charInput.value = data.char_name;
+            const logPathInput = document.getElementById('logPathInput');
+            if (document.activeElement !== logPathInput && data.log_path) logPathInput.value = data.log_path;
+
             document.getElementById('modeSelect').value = data.mode;
-            if (data.filter_start) document.getElementById('startTimeInput').value = data.filter_start;
-            if (data.filter_end) document.getElementById('endTimeInput').value = data.filter_end;
+            // The range panel keeps its own fields; live updates only refresh the summary label.
+            logDays = data.log_days || [];
+            activeRange = { start: data.filter_start || '', end: data.filter_end || '' };
+            updateRangeButton();
+            updateEncounterState(data);
+            updateLoadoutButton(data);
 
             document.getElementById('kpiEncounterDPS').innerText = Math.round(data.encounter_dps).toLocaleString();
             document.getElementById('kpiTotalDmg').innerText = 'Total: ' + data.total_damage.toLocaleString() + ' dmg';
             document.getElementById('kpi10sDPS').innerText = Math.round(data.rolling_10s_dps).toLocaleString();
             document.getElementById('kpi30sDPS').innerText = Math.round(data.rolling_30s_dps).toLocaleString();
-            document.getElementById('kpiCrits').innerText = (data.criticals || 0).toLocaleString();
-            document.getElementById('kpiProcsResists').innerText = (data.procs || 0) + ' / ' + (data.resists || 0);
+
+            const enemies = data.enemies || [];
+            const enemyHTML = enemies.length
+                ? '<span>Marked as enemies:</span>' + enemies.map(n =>
+                    `<span class="enemy-chip">${escapeHtml(n)}<button type="button" data-row-action="unmark-enemy" data-name="${escapeHtml(n)}" title="Count ${escapeHtml(n)} as a player again" aria-label="Unmark ${escapeHtml(n)}">×</button></span>`).join('')
+                : '';
+            const enemyList = document.getElementById('enemyList');
+            if (enemyList._lastHTML !== enemyHTML) { enemyList.innerHTML = enemyHTML; enemyList._lastHTML = enemyHTML; }
             document.getElementById('kpiIncoming').innerText = (data.incoming_damage || 0).toLocaleString();
             document.getElementById('kpiHealing').innerText = 'Healing: ' + (data.healing_done || 0).toLocaleString();
             
@@ -527,6 +998,7 @@
 
             window.expandedSubs = window.expandedSubs || new Set();
 
+            const procHitCounts = data.proc_hits || {};
             function renderSubtypes(title, damage, subObj, total, categoryKey, fillClass) {
                 const pct = (damage / total) * 100;
                 let subsHTML = '';
@@ -535,11 +1007,19 @@
                 
                 if (hasSubs) {
                     subsHTML = `<div class="subtypes-list" id="subs-${categoryKey}" style="display: ${isExpanded ? 'block' : 'none'}; padding-left: 15px; margin-top: 6px; border-left: 2px solid var(--border-color);">`;
-                    for (const [st, amt] of Object.entries(subObj)) {
+                    // Procs first (weapon procs and the like), then the rest, each by damage.
+                    const entries = Object.entries(subObj).sort((x, y) => {
+                        const px = x[0].startsWith('Proc: '), py = y[0].startsWith('Proc: ');
+                        return px !== py ? (px ? -1 : 1) : y[1] - x[1];
+                    });
+                    for (const [st, amt] of entries) {
                         const subPct = (amt / total) * 100;
+                        const isProc = st.startsWith('Proc: ');
+                        const procHits = isProc && procHitCounts[st] ? ` · ${procHitCounts[st].toLocaleString()} procs` : '';
+                        const label = isProc ? `<span class="proc-tag">PROC</span>${escapeHtml(st.slice(6))}` : escapeHtml(st);
                         subsHTML += `
                             <div class="bar-container" style="margin-top: 4px;">
-                                <div class="bar-label-row"><span style="font-size: 0.75rem; color: var(--text-secondary);">&bull; ${st}</span><span style="font-size: 0.75rem;">${amt.toLocaleString()} (${subPct.toFixed(1)}%)</span></div>
+                                <div class="bar-label-row"><span style="font-size: 0.75rem; color: var(--text-secondary);">&bull; ${label}</span><span style="font-size: 0.75rem;">${amt.toLocaleString()} (${subPct.toFixed(1)}%)${procHits}</span></div>
                                 <div class="bar-track" style="height: 4px;"><div class="bar-fill" style="width: ${subPct}%; background-color: var(--text-secondary);"></div></div>
                             </div>
                         `;
@@ -551,7 +1031,7 @@
                     <div class="bar-container">
                         <div class="bar-label-row">
                             <span>
-                                ${hasSubs ? `<button class="collapse-arrow" onclick="toggleSubs('${categoryKey}')" style="display:inline-block;background:transparent;border:none;padding:4px 6px;margin-right:6px;cursor:pointer;font-size:0.85rem;line-height:1;user-select:none;color:var(--text-primary);" id="arrow-${categoryKey}" type="button">${isExpanded ? '▼' : '▶'}</button>` : ''}
+                                ${hasSubs ? `<button class="collapse-arrow" data-toggle-sub="${categoryKey}" style="display:inline-block;background:transparent;border:none;padding:4px 6px;margin-right:6px;cursor:pointer;font-size:0.85rem;line-height:1;user-select:none;color:var(--text-primary);" id="arrow-${categoryKey}" type="button">${isExpanded ? '▼' : '▶'}</button>` : ''}
                                 ${title}
                             </span>
                             <span>${damage.toLocaleString()} (${pct.toFixed(1)}%)</span>
@@ -589,32 +1069,46 @@
             document.getElementById('breakdownContainer').innerHTML = breakdownHTML;
 
             const tbody = document.getElementById('targetsTableBody');
-            if (!data.targets || data.targets.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-secondary);">No combat activity yet</td></tr>';
+            const searchText = document.getElementById('mobSearch').value.trim().toLowerCase();
+            const targets = (data.targets || []).filter(t => !searchText || t.name.toLowerCase().includes(searchText));
+            const kills = targets.filter(t => t.is_dead).length;
+            document.getElementById('targetsCount').textContent = targets.length
+                ? `${targets.length} mob${targets.length === 1 ? '' : 's'} · ${kills} killed` : '';
+            if (targets.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--text-secondary);">No combat activity yet</td></tr>';
             } else {
-                tbody.innerHTML = data.targets.map(t => {
-                    const pct = ((t.total_damage / total) * 100).toFixed(1);
+                tbody.innerHTML = targets.map(t => {
                     const style = t.is_dead ? 'style="opacity: 0.6; color: var(--text-secondary);"' : '';
+                    const secs = Math.round(t.duration_seconds || 0);
+                    const time = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+                    const tries = (t.resisted || 0) + (t.spell_hits || 0);
+                    const resistPct = tries ? Math.round(100 * t.resisted / tries) : null;
+                    const resistCell = resistPct === null ? '<span style="color: var(--text-secondary);">—</span>'
+                        : `<span title="${t.resisted} of ${tries} resisted" style="${resistPct >= 50 ? 'color: var(--accent-red); font-weight: 600;' : ''}">${resistPct}%</span>`;
                     return `
                         <tr ${style}>
-                            <td><strong>${t.name}</strong> ${t.is_dead ? '<span style="font-size: 0.75rem; color: var(--text-secondary);">(Dead)</span>' : ''}</td>
+                            <td><strong>${escapeHtml(t.name)}</strong> ${t.is_dead ? '<span style="font-size: 0.75rem; color: var(--text-secondary);">(Dead)</span>' : ''}</td>
                             <td>${t.total_damage.toLocaleString()}</td>
-                            <td>${pct}%</td>
+                            <td>${Math.round(t.dps || 0).toLocaleString()}</td>
+                            <td>${time}</td>
                             <td>${t.max_hit.toLocaleString()}</td>
                             <td>${t.hits}</td>
+                            <td>${resistCell}</td>
                         </tr>
                     `;
                 }).join('');
             }
 
             const healTbody = document.getElementById('healTargetsTableBody');
+            const healCount = (data.heal_needed || []).length;
+            document.getElementById('healCount').textContent = healCount ? `${healCount} healed` : '';
             if (!data.heal_needed || data.heal_needed.length === 0) {
                 healTbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-secondary);">No healing activity yet</td></tr>';
             } else {
                 const healedTotal = data.healing_done || 1; // Avoid divide by zero
                 healTbody.innerHTML = data.heal_needed.map(ht => `
                     <tr>
-                        <td><strong>${ht.name}</strong></td>
+                        <td><strong>${escapeHtml(ht.name)}</strong></td>
                         <td>${ht.total_damage.toLocaleString()}</td>
                         <td>${ht.max_hit.toLocaleString()}</td>
                         <td>${ht.hits}</td>
@@ -671,9 +1165,10 @@
                     html += `
                         <tr>
                             <td>
-                                ${hasPets ? `<button class="collapse-arrow" onclick="togglePlayer('${p.name}')" style="display:inline-block;background:transparent;border:none;padding:4px 6px;margin-right:6px;cursor:pointer;font-size:0.85rem;line-height:1;user-select:none;color:var(--text-primary);" type="button">${isExpanded ? '▼' : '▶'}</button>` : ''}
-                                <strong>${p.name}</strong>
-                                <button class="danger" style="background:transparent;border:none;cursor:pointer;font-size:0.85rem;padding:0 4px;margin-left:8px;color:var(--text-secondary);vertical-align:middle;" title="Remove player" onclick="removePlayer('${p.name}')">🗑</button>
+                                ${hasPets ? `<button class="collapse-arrow" data-toggle-player="${escapeHtml(p.name)}" style="display:inline-block;background:transparent;border:none;padding:4px 6px;margin-right:6px;cursor:pointer;font-size:0.85rem;line-height:1;user-select:none;color:var(--text-primary);" type="button">${isExpanded ? '▼' : '▶'}</button>` : ''}
+                                <strong>${escapeHtml(p.name)}</strong>
+                                ${p.name.toLowerCase() === (data.char_name || '').toLowerCase() ? '' : `<button type="button" class="row-action" data-row-action="mark-enemy" data-name="${escapeHtml(p.name)}" title="Mark ${escapeHtml(p.name)} as an enemy (remembered for next time)" aria-label="Mark ${escapeHtml(p.name)} as an enemy">🎯</button>`}
+                                <button type="button" class="row-action" data-row-action="remove" data-name="${escapeHtml(p.name)}" title="Hide ${escapeHtml(p.name)} until the log is reread" aria-label="Hide ${escapeHtml(p.name)}">🗑</button>
                             </td>
                             <td>${p.total_damage.toLocaleString()}</td>
                             <td>${pDps.toLocaleString()}</td>
@@ -710,21 +1205,6 @@
                 pBody.innerHTML = html;
             }
 
-            const bTable = document.getElementById('benchmarksTableBody');
-            if (!data.benchmarks || data.benchmarks.length === 0) {
-                bTable.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-secondary);">No saved benchmarks</td></tr>';
-            } else {
-                bTable.innerHTML = data.benchmarks.map(b => `
-                    <tr>
-                        <td>#${b.id}</td>
-                        <td>${b.note || '-'}</td>
-                        <td><strong>${Math.round(b.dps).toLocaleString()} DPS</strong></td>
-                        <td>${Math.round(b.duration_seconds)}s</td>
-                        <td>${new Date(b.timestamp).toLocaleTimeString()}</td>
-                        <td><button class="danger" style="padding: 2px 6px; font-size: 0.75rem;" onclick="deleteBenchmark(${b.id})">Delete</button></td>
-                    </tr>
-                `).join('');
-            }
         }
 
         function assignPetOwner() {
@@ -738,13 +1218,36 @@
             }).then(res => res.json()).then(data => updateDashboard(data));
         }
 
-        function removePlayer(playerName) {
+        function playerAction(action, playerName) {
             fetch('/api/control', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'remove_player', player_name: playerName })
+                body: JSON.stringify({ action: action, player_name: playerName })
             }).then(res => res.json()).then(data => updateDashboard(data));
         }
+
+        // Row buttons act on press for the same reason as the arrows.
+        const rowActions = { 'remove': 'remove_player', 'mark-enemy': 'mark_enemy', 'unmark-enemy': 'unmark_enemy' };
+        function handleRowAction(btn) {
+            const action = rowActions[btn.dataset.rowAction];
+            if (!action) return;
+            if (action === 'mark_enemy') {
+                btn.textContent = '…';
+                btn.disabled = true;
+            }
+            playerAction(action, btn.dataset.name);
+        }
+        document.addEventListener('pointerdown', e => {
+            if (e.button !== 0) return;
+            const btn = e.target.closest('[data-row-action]');
+            if (!btn || btn.disabled) return;
+            e.preventDefault();
+            handleRowAction(btn);
+        });
+        document.addEventListener('click', e => {
+            const btn = e.target.closest('[data-row-action]');
+            if (btn && !btn.disabled && e.detail === 0) handleRowAction(btn);
+        });
 
         function sendControl(action) {
             fetch('/api/control', {
@@ -763,25 +1266,705 @@
             });
         }
 
-        function applyTimeRange() {
-            const startTime = document.getElementById('startTimeInput').value;
-            const endTime = document.getElementById('endTimeInput').value;
+        // ---- Time range picker ----
+        let logDays = [];
+        let activeRange = { start: '', end: '' };
+        const pick = { from: '', to: '', choosingEnd: false, month: '' }; // dates as YYYY-MM-DD, month as YYYY-MM
+
+        const dayInfo = date => logDays.find(d => d.date === date);
+        const shortDay = date => { const d = dayInfo(date); return d ? d.label : date; };
+
+        function formatRangePoint(value, withDay) {
+            const [date, time] = value.split('T');
+            return withDay ? shortDay(date).replace(/^\w+ /, '') + ' ' + time : time;
+        }
+
+        function updateRangeButton() {
+            const btn = document.getElementById('rangeButton');
+            const { start, end } = activeRange;
+            let text = 'Whole log';
+            if (start && end) {
+                const sameDay = start.split('T')[0] === end.split('T')[0];
+                text = formatRangePoint(start, true) + ' – ' + formatRangePoint(end, !sameDay);
+            } else if (start) {
+                text = 'From ' + formatRangePoint(start, true);
+            } else if (end) {
+                text = 'Until ' + formatRangePoint(end, true);
+            }
+            btn.textContent = text + ' ▾';
+            btn.classList.toggle('active', !!(start || end));
+        }
+
+        function logMonths() {
+            return [...new Set(logDays.map(d => d.date.slice(0, 7)))];
+        }
+
+        function renderCalendar() {
+            const months = logMonths();
+            const [y, m] = pick.month.split('-').map(Number);
+            document.getElementById('calTitle').textContent =
+                new Date(y, m - 1, 1).toLocaleString(undefined, { month: 'long', year: 'numeric' });
+            const idx = months.indexOf(pick.month);
+            document.getElementById('calPrev').disabled = idx <= 0;
+            document.getElementById('calNext').disabled = idx < 0 || idx >= months.length - 1;
+
+            const grid = document.getElementById('calGrid');
+            grid.innerHTML = '';
+            for (const d of ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']) {
+                const h = document.createElement('div');
+                h.className = 'cal-dow';
+                h.textContent = d;
+                grid.appendChild(h);
+            }
+            const firstDow = new Date(y, m - 1, 1).getDay();
+            for (let i = 0; i < firstDow; i++) grid.appendChild(document.createElement('div'));
+            const daysInMonth = new Date(y, m, 0).getDate();
+            for (let day = 1; day <= daysInMonth; day++) {
+                const date = pick.month + '-' + String(day).padStart(2, '0');
+                const info = dayInfo(date);
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'cal-day';
+                btn.textContent = day;
+                if (info) {
+                    btn.classList.add('has-log');
+                    btn.title = info.label + ': ' + info.first + '–' + info.last;
+                    btn.onclick = () => chooseDay(date);
+                } else {
+                    btn.disabled = true;
+                }
+                if (pick.from && date >= pick.from && date <= (pick.to || pick.from)) btn.classList.add('in-range');
+                if (date === pick.from || date === pick.to) btn.classList.add('range-end');
+                grid.appendChild(btn);
+            }
+            document.getElementById('rangeFromDayLabel').textContent = pick.from ? shortDay(pick.from) : '—';
+            document.getElementById('rangeToDayLabel').textContent = pick.to ? shortDay(pick.to) : '—';
+        }
+
+        function shiftMonth(step) {
+            const months = logMonths();
+            const i = months.indexOf(pick.month) + step;
+            if (i >= 0 && i < months.length) {
+                pick.month = months[i];
+                renderCalendar();
+            }
+        }
+
+        // First click picks a day (from its first to last line); a second
+        // click on a later day stretches the range to that day.
+        function chooseDay(date) {
+            const info = dayInfo(date);
+            if (pick.choosingEnd && pick.from && date > pick.from) {
+                pick.to = date;
+                pick.choosingEnd = false;
+                document.getElementById('rangeToTime').value = info.last;
+            } else {
+                pick.from = date;
+                pick.to = date;
+                pick.choosingEnd = true;
+                document.getElementById('rangeFromTime').value = info.first;
+                document.getElementById('rangeToTime').value = info.last;
+            }
+            document.getElementById('rangeError').textContent = '';
+            renderCalendar();
+        }
+
+        function openRangePanel() {
+            const err = document.getElementById('rangeError');
+            err.textContent = '';
+            const hasDays = logDays.length > 0;
+            document.getElementById('rangeApply').disabled = !hasDays;
+            if (!hasDays) err.textContent = 'Load a log file first.';
+
+            const last = logDays[logDays.length - 1];
+            let fromTime = '', toTime = '';
+            if (activeRange.start || activeRange.end) {
+                const first = logDays[0];
+                const start = activeRange.start || (first ? first.date + 'T' + first.first : '');
+                const end = activeRange.end || (last ? last.date + 'T' + last.last : '');
+                [pick.from, fromTime] = start.split('T');
+                [pick.to, toTime] = end.split('T');
+            } else if (last) {
+                pick.from = pick.to = last.date;
+                fromTime = last.first;
+                toTime = last.last;
+            } else {
+                pick.from = pick.to = '';
+            }
+            pick.choosingEnd = false;
+            pick.month = (pick.from || (last ? last.date : new Date().toISOString())).slice(0, 7);
+            document.getElementById('rangeFromTime').value = fromTime || '';
+            document.getElementById('rangeToTime').value = toTime || '';
+            renderCalendar();
+
+            document.getElementById('rangePanel').classList.add('open');
+            document.getElementById('rangeButton').setAttribute('aria-expanded', 'true');
+        }
+
+        function closeRangePanel() {
+            document.getElementById('rangePanel').classList.remove('open');
+            document.getElementById('rangeButton').setAttribute('aria-expanded', 'false');
+        }
+
+        function toggleRangePanel() {
+            if (document.getElementById('rangePanel').classList.contains('open')) closeRangePanel();
+            else openRangePanel();
+        }
+
+        // Accepts 20:15, 2015, 20, 8:05 -> "HH:MM", or null if it isn't a time.
+        function parseClock(text) {
+            const m = text.trim().match(/^(\d{1,2})(?::?(\d{2}))?$/);
+            if (!m) return null;
+            const h = parseInt(m[1], 10), min = parseInt(m[2] || '0', 10);
+            if (h > 23 || min > 59) return null;
+            return String(h).padStart(2, '0') + ':' + String(min).padStart(2, '0');
+        }
+
+        function applyRange(wholeLog) {
+            const err = document.getElementById('rangeError');
+            err.textContent = '';
+            let start = '', end = '';
+            if (!wholeLog) {
+                if (!pick.from) { err.textContent = 'Pick a day first.'; return; }
+                const fromTime = parseClock(document.getElementById('rangeFromTime').value);
+                const toTime = parseClock(document.getElementById('rangeToTime').value);
+                if (!fromTime) { err.textContent = 'From time should look like 20:15.'; document.getElementById('rangeFromTime').focus(); return; }
+                if (!toTime) { err.textContent = 'To time should look like 21:30.'; document.getElementById('rangeToTime').focus(); return; }
+                start = pick.from + 'T' + fromTime;
+                end = (pick.to || pick.from) + 'T' + toTime;
+                if (end < start) { err.textContent = 'To is before From.'; return; }
+            }
+            const applyBtn = document.getElementById('rangeApply');
+            applyBtn.disabled = true;
+            applyBtn.textContent = 'Working…';
             const mode = document.getElementById('modeSelect').value;
             fetch('/api/control', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'set_time_range', start_time: startTime, end_time: endTime, mode: mode })
-            }).then(res => res.json()).then(data => updateDashboard(data));
+                body: JSON.stringify({ action: 'set_time_range', start_time: start, end_time: end, mode: mode })
+            }).then(async res => {
+                if (!res.ok) throw new Error(await res.text());
+                return res.json();
+            }).then(data => {
+                closeRangePanel();
+                updateDashboard(data);
+            }).catch(e => { err.textContent = e.message; })
+              .finally(() => { applyBtn.disabled = false; applyBtn.textContent = 'Apply'; });
         }
 
-        function updatePet() {
-            const pet = document.getElementById('petInput').value;
+        // Tidy what was typed (2015 -> 20:15) when leaving a time box.
+        for (const id of ['rangeFromTime', 'rangeToTime']) {
+            document.getElementById(id).addEventListener('blur', e => {
+                const t = parseClock(e.target.value);
+                if (t) e.target.value = t;
+            });
+        }
+
+        document.getElementById('rangePanel').addEventListener('keydown', e => {
+            if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); applyRange(false); }
+            if (e.key === 'Escape') { e.stopPropagation(); closeRangePanel(); document.getElementById('rangeButton').focus(); }
+        });
+        document.addEventListener('mousedown', e => {
+            if (!document.getElementById('rangeGroup').contains(e.target)) closeRangePanel();
+        });
+
+        // ---- Collapsible panels (remembered in this browser) ----
+        (function setUpCollapsing() {
+            let collapsed = {};
+            try { collapsed = JSON.parse(localStorage.getItem('eql.collapsedPanels') || '{}'); } catch (e) { collapsed = {}; }
+            const save = () => { try { localStorage.setItem('eql.collapsedPanels', JSON.stringify(collapsed)); } catch (e) { /* not saved */ } };
+            for (const panel of document.querySelectorAll('.panel[data-panel]')) {
+                const key = panel.dataset.panel;
+                const title = panel.querySelector(':scope > .panel-title');
+                if (!title) continue;
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'panel-collapse';
+                const set = isCollapsed => {
+                    panel.classList.toggle('collapsed', isCollapsed);
+                    btn.textContent = isCollapsed ? '▸' : '▾';
+                    btn.title = isCollapsed ? 'Show this panel' : 'Collapse this panel';
+                    btn.setAttribute('aria-expanded', String(!isCollapsed));
+                };
+                btn.addEventListener('click', () => {
+                    collapsed[key] = !panel.classList.contains('collapsed');
+                    if (!collapsed[key]) delete collapsed[key];
+                    set(!!collapsed[key]);
+                    save();
+                });
+                title.appendChild(btn);
+                set(!!collapsed[key]);
+            }
+        })();
+
+        // ---- Moving rows up and down (remembered in this browser) ----
+        (function setUpMoving() {
+            const blocks = [...document.querySelectorAll('[data-block]')];
+            if (blocks.length < 2) return;
+            const parent = blocks[0].parentNode;
+            const anchor = blocks[blocks.length - 1].nextSibling; // rows stay together, in front of this
+            let order = blocks.map(b => b.dataset.block);
+            try {
+                const saved = JSON.parse(localStorage.getItem('eql.rowOrder') || '[]');
+                if (saved.length === order.length && order.every(k => saved.includes(k))) order = saved;
+            } catch (e) { /* default order */ }
+
+            const byKey = Object.fromEntries(blocks.map(b => [b.dataset.block, b]));
+            const apply = () => {
+                for (const k of order) parent.insertBefore(byKey[k], anchor);
+                for (const btn of document.querySelectorAll('.panel-move')) {
+                    const i2 = order.indexOf(btn.dataset.row);
+                    btn.disabled = btn.dataset.dir === 'up' ? i2 === 0 : i2 === order.length - 1;
+                }
+            };
+            const move = (key, dir) => {
+                const i = order.indexOf(key), j = dir === 'up' ? i - 1 : i + 1;
+                if (j < 0 || j >= order.length) return;
+                [order[i], order[j]] = [order[j], order[i]];
+                try { localStorage.setItem('eql.rowOrder', JSON.stringify(order)); } catch (e) { /* not saved */ }
+                apply();
+                byKey[key].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            };
+            for (const panel of document.querySelectorAll('.panel[data-panel]')) {
+                const block = panel.closest('[data-block]');
+                const title = panel.querySelector(':scope > .panel-title');
+                const collapseBtn = title && title.querySelector('.panel-collapse');
+                if (!block || !title) continue;
+                for (const [dir, glyph] of [['up', '▲'], ['down', '▼']]) {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = 'panel-move';
+                    b.dataset.row = block.dataset.block;
+                    b.dataset.dir = dir;
+                    b.textContent = glyph;
+                    b.title = block.classList.contains('main-grid') ? `Move this row ${dir}` : `Move this panel ${dir}`;
+                    b.addEventListener('click', () => move(block.dataset.block, dir));
+                    title.insertBefore(b, collapseBtn);
+                }
+                if (collapseBtn) collapseBtn.style.marginLeft = '0';
+                title.querySelector('.panel-move').style.marginLeft = 'auto';
+            }
+            apply();
+        })();
+
+        // ---- Loadout ----
+        let currentLoadoutId = 0;
+
+        function updateLoadoutButton(data) {
+            currentLoadoutId = data.current_loadout_id || 0;
+            const cur = (data.loadouts || []).find(l => l.id === currentLoadoutId);
+            const btn = document.getElementById('loadoutButton');
+            const text = cur ? cur.label : 'Set loadout';
+            if (btn.dataset.text !== text) {
+                btn.dataset.text = text;
+                btn.textContent = text + ' ▾';
+                btn.title = cur ? 'Current loadout: ' + cur.label : 'Set what you are playing with, so fights get tagged';
+                btn.classList.toggle('active', !!cur);
+            }
+        }
+
+        function fillLoadoutForm(id) {
+            const l = enc.loadouts.find(x => x.id === id);
+            const classes = l ? l.classes : ['', '', ''];
+            ['loadoutClass1', 'loadoutClass2', 'loadoutClass3'].forEach((f, i) => document.getElementById(f).value = classes[i] || '');
+            document.getElementById('loadoutWeapon').value = l ? l.weapon : '';
+            document.getElementById('loadoutLevel').value = l && l.level ? l.level : '';
+            document.getElementById('loadoutNotes').value = l ? l.notes : '';
+        }
+
+        function openLoadoutPanel() {
+            const saved = document.getElementById('loadoutSaved');
+            saved.innerHTML = '<option value="0">New loadout…</option>' +
+                enc.loadouts.map(l => `<option value="${l.id}">${escapeHtml(l.label)}</option>`).join('');
+            saved.value = String(currentLoadoutId || 0);
+            document.getElementById('loadoutSavedRow').hidden = enc.loadouts.length === 0;
+            fillLoadoutForm(currentLoadoutId);
+
+            const hasRange = !!(activeRange.start || activeRange.end);
+            document.getElementById('loadoutTagRangeRow').hidden = !hasRange;
+            document.getElementById('loadoutTagRange').checked = false;
+            document.getElementById('loadoutRangeText').textContent = document.getElementById('rangeButton').textContent.replace(' ▾', '');
+            document.getElementById('loadoutError').textContent = '';
+
+            document.getElementById('loadoutPanel').classList.add('open');
+            document.getElementById('loadoutButton').setAttribute('aria-expanded', 'true');
+            document.getElementById('loadoutClass1').focus();
+        }
+
+        function closeLoadoutPanel() {
+            document.getElementById('loadoutPanel').classList.remove('open');
+            document.getElementById('loadoutButton').setAttribute('aria-expanded', 'false');
+        }
+
+        function toggleLoadoutPanel() {
+            if (document.getElementById('loadoutPanel').classList.contains('open')) closeLoadoutPanel();
+            else openLoadoutPanel();
+        }
+
+        function applyLoadout() {
+            const v = id => document.getElementById(id).value.trim();
+            const loadout = {
+                classes: [v('loadoutClass1'), v('loadoutClass2'), v('loadoutClass3')],
+                weapon: v('loadoutWeapon'),
+                level: parseInt(v('loadoutLevel'), 10) || 0,
+                notes: v('loadoutNotes'),
+            };
+            if (!loadout.classes.some(c => c) && !loadout.weapon && !loadout.level && !loadout.notes) {
+                document.getElementById('loadoutError').textContent = 'Fill in at least one field.';
+                return;
+            }
             fetch('/api/control', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'set_pet', pet_name: pet })
+                body: JSON.stringify({ action: 'use_loadout', loadout: loadout, tag_range: document.getElementById('loadoutTagRange').checked })
+            }).then(res => res.json()).then(data => {
+                closeLoadoutPanel();
+                updateDashboard(data);
+                loadEncounters(false);
             });
         }
+
+        document.getElementById('loadoutPanel').addEventListener('keydown', e => {
+            if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { e.preventDefault(); applyLoadout(); }
+            if (e.key === 'Escape') { e.stopPropagation(); closeLoadoutPanel(); document.getElementById('loadoutButton').focus(); }
+        });
+        document.addEventListener('mousedown', e => {
+            if (!document.getElementById('loadoutGroup').contains(e.target)) closeLoadoutPanel();
+        });
+
+        // ---- Encounters tab ----
+        const enc = { items: [], total: 0, all: 0, version: -1, wanted: -1, timer: null, selected: '', loadouts: [], loadoutsKey: '' };
+
+        function showTab(name) {
+            const encounters = name === 'encounters';
+            document.getElementById('encountersView').hidden = !encounters;
+            document.getElementById('targetsView').hidden = encounters;
+            document.getElementById('tabEncounters').classList.toggle('active', encounters);
+            document.getElementById('tabTargets').classList.toggle('active', !encounters);
+            document.getElementById('tabEncounters').setAttribute('aria-selected', encounters);
+            document.getElementById('tabTargets').setAttribute('aria-selected', !encounters);
+        }
+
+        function formatDuration(sec) {
+            sec = Math.round(sec || 0);
+            const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s2 = sec % 60;
+            return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s2).padStart(2, '0');
+        }
+
+        // Called on every live update: refetch the list when it changed.
+        function updateEncounterState(data) {
+            const split = document.getElementById('splitSeconds');
+            if (document.activeElement !== split && data.split_seconds) split.value = data.split_seconds;
+
+            enc.loadouts = data.loadouts || [];
+            const loadoutsKey = JSON.stringify(enc.loadouts.map(l => [l.id, l.label]));
+            if (loadoutsKey !== enc.loadoutsKey) {
+                enc.loadoutsKey = loadoutsKey;
+                renderEncounters();
+            }
+            // A selected encounter stays highlighted only while it's the range being reviewed.
+            if (enc.selected && !enc.reviewing && activeRange.start !== enc.selected.slice(0, 16)) {
+                enc.selected = '';
+                renderEncounters();
+                updateDeathPanel();
+            }
+            if (reviewStart && !enc.reviewing && activeRange.start !== reviewStart.slice(0, 16)) {
+                reviewStart = '';
+                reviewKey = '';
+                renderSessions();
+                renderBests();
+            }
+            if (data.encounter_version !== enc.wanted) {
+                enc.wanted = data.encounter_version;
+                clearTimeout(enc.timer);
+                enc.timer = setTimeout(() => loadEncounters(false), enc.version < 0 ? 0 : 1000);
+            }
+        }
+
+        // ---- Reviewing a stretch of time (used by sessions and bests) ----
+        let reviewStart = '', reviewKey = '';
+        function reviewRange(start, end) {
+            const back = reviewKey === start + '|' + end;
+            reviewStart = back ? '' : start;
+            reviewKey = back ? '' : start + '|' + end;
+            enc.selected = '';
+            enc.reviewing = true;
+            renderEncounters();
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_time_range', start_time: back ? '' : start, end_time: back ? '' : end, mode: document.getElementById('modeSelect').value })
+            }).then(res => res.json()).then(data => {
+                enc.reviewing = false;
+                updateDashboard(data);
+                renderSessions();
+                renderBests();
+                updateDeathPanel();
+            }).catch(() => { enc.reviewing = false; });
+        }
+
+        // ---- Death recap ----
+        let deathShownFor = '';
+        function updateDeathPanel() {
+            const panel = document.getElementById('deathPanel');
+            const item = enc.selected && enc.items.find(e => e.start === enc.selected);
+            if (!item || !item.deaths) {
+                panel.hidden = true;
+                deathShownFor = '';
+                return;
+            }
+            if (deathShownFor === item.start && !panel.hidden) return;
+            deathShownFor = item.start;
+            fetch('/api/deaths?start=' + encodeURIComponent(item.start)).then(r => r.json()).then(deaths => {
+                if (deathShownFor !== item.start) return;
+                document.getElementById('deathCount').textContent = deaths.length > 1 ? deaths.length + ' deaths in this fight' : '';
+                document.getElementById('deathList').innerHTML = deaths.map(d => {
+                    const time = d.time.split('T')[1];
+                    const sources = (d.by_source || []).map(x =>
+                        `<div class="death-src"><span>${escapeHtml(x.source)} <span class="xp-sub" style="display:inline">${x.hits} hit${x.hits === 1 ? '' : 's'}</span></span><span>${x.amount.toLocaleString()}</span></div>`).join('');
+                    const lines = (d.lines || []).map((l, i, all) =>
+                        `<div class="death-line${l.heal ? ' heal' : ''}${i === all.length - 1 ? ' last' : ''}"><span>${l.at}</span><span class="amt">${l.heal ? '+' : '−'}${l.amount.toLocaleString()}</span><span>${escapeHtml(l.text)}</span></div>`).join('');
+                    return `<div class="death">
+                        <div>
+                            <div class="death-head">Died at ${time}${d.killer ? ' — ' + escapeHtml(d.killer) : ''}</div>
+                            <div class="death-stat">Last 15 seconds: took <strong style="color:var(--accent-red)">${d.taken.toLocaleString()}</strong>, healed <strong style="color:var(--accent-green)">${d.healed.toLocaleString()}</strong></div>
+                            ${sources || '<div class="death-stat">No hits on you were logged in that time.</div>'}
+                        </div>
+                        <div class="death-lines">${lines || '<div class="death-stat">Nothing logged in the last 15 seconds.</div>'}</div>
+                    </div>`;
+                }).join('');
+                panel.hidden = false;
+                const box = panel.querySelector('.death-lines');
+                if (box) box.scrollTop = box.scrollHeight;
+            });
+        }
+
+        // ---- Experience (sessions) and personal bests ----
+        let sessions = [], bests = [], extrasTimer = null, extrasVersion = -1;
+        const openSessions = new Set();
+        function loadExtras() {
+            Promise.all([fetch('/api/sessions').then(r => r.json()), fetch('/api/bests').then(r => r.json())]).then(([ss, bb]) => {
+                if (extrasVersion < 0 && ss.length) openSessions.add(ss[0].start); // newest session open at first
+                sessions = ss;
+                bests = bb;
+                extrasVersion = enc.version;
+                renderSessions();
+                renderBests();
+            });
+        }
+
+        function hoursText(h) {
+            const m = Math.round(h * 60);
+            return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0');
+        }
+        function levelText(a, b) {
+            if (!a && !b) return '—';
+            return a && b && a !== b ? `${a}→${b}` : String(b || a);
+        }
+        const pct = v => (v < 10 ? v.toFixed(2) : v.toFixed(1)) + '%';
+        function xpText(r) {
+            const unmeasured = r.xp_unmeasured ? `<span class="xp-sub">+${r.xp_unmeasured} gains without a %</span>` : '';
+            return (r.xp_gains || !r.xp_unmeasured ? pct(r.xp) : '—') + unmeasured;
+        }
+
+        function renderSessions() {
+            const body = document.getElementById('sessionsBody');
+            document.getElementById('sessionCount').textContent = sessions.length ? sessions.length + ' session' + (sessions.length === 1 ? '' : 's') : '';
+            if (!sessions.length) {
+                body.innerHTML = '<tr><td colspan="7" class="enc-empty">No sessions yet.</td></tr>';
+                return;
+            }
+            const sel = activeRange.start;
+            const row = (r, cls, label) => `<tr class="${cls}${reviewKey === r.start + '|' + r.end ? ' selected' : ''}" data-review="${r.start}|${r.end}">
+                    <td>${label}</td><td>${levelText(r.level_start, r.level_end)}</td><td>${hoursText(r.hours)}</td>
+                    <td>${xpText(r)}</td><td>${r.xp_gains ? pct(r.xp_per_hour) : '—'}</td>
+                    <td>${Math.round(r.kills_per_hour)}<span class="xp-sub">${r.kills} kill${r.kills === 1 ? '' : 's'}</span></td>
+                    <td>${r.deaths || ''}</td></tr>`;
+            const html = sessions.map(sv => {
+                const day = new Date(sv.start.split('T')[0] + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+                const open = openSessions.has(sv.start);
+                const arrow = `<button type="button" class="collapse-arrow" data-toggle-session="${sv.start}" style="background:transparent;border:none;padding:0 6px 0 0;color:var(--text-primary);">${open ? '▼' : '▶'}</button>`;
+                sv.zones = sv.zones || [];
+                sv.segments = sv.segments || [];
+                const zones = sv.zones.length ? `<span class="xp-sub">${escapeHtml(sv.zones.slice(0, 3).join(', '))}${sv.zones.length > 3 ? ` +${sv.zones.length - 3} more` : ''}</span>` : '';
+                let html = row(sv, 'session-row', `${arrow}${day} ${sv.start.split('T')[1].slice(0, 5)}${zones}`);
+                if (open) {
+                    html += sv.segments.map(sg => row(sg, 'zone-row', `${escapeHtml(sg.zone || '(unknown zone)')}${sg.loadout ? `<span class="xp-sub">${escapeHtml(sg.loadout)}</span>` : ''}`)).join('');
+                }
+                return html;
+            }).join('');
+            if (body._lastHTML !== html) { body.innerHTML = html; body._lastHTML = html; }
+        }
+
+        function renderBests() {
+            const body = document.getElementById('bestsBody');
+            if (!bests.length) {
+                body.innerHTML = '<tr><td colspan="5" class="enc-empty">No fights yet.</td></tr>';
+                return;
+            }
+            const sel = activeRange.start;
+            const cell = (rec, fmt) => {
+                if (!rec || !rec.value) return '<td class="rec">—</td>';
+                const selected = reviewKey === rec.enc_start + '|' + rec.enc_end ? ' selected' : '';
+                return `<td class="rec${selected}" data-review="${rec.enc_start}|${rec.enc_end}" title="Open this fight">${fmt(rec)}</td>`;
+            };
+            const dps = r => `${Math.round(r.value).toLocaleString()}<span class="xp-sub">${escapeHtml(r.enc_name)}</span>`;
+            const hit = r => `${Math.round(r.value).toLocaleString()}<span class="xp-sub">${escapeHtml(r.hit.label)} · ${escapeHtml(r.hit.target)}</span>`;
+            const html = bests.map(b => {
+                const kinds = [['Solo', b.solo], ['Group', b.group]].filter(([, x]) => x.fights > 0);
+                return kinds.map(([kind, x], i) => `<tr>
+                    ${i === 0 ? `<td rowspan="${kinds.length}"><strong>${escapeHtml(b.loadout)}</strong></td>` : ''}
+                    <td><span class="bests-kind">${kind}</span><span class="xp-sub">${x.fights} fight${x.fights === 1 ? '' : 's'}</span></td>
+                    ${cell(x.dps10, dps)}${cell(x.dps30, dps)}${cell(x.hit, hit)}</tr>`).join('');
+            }).join('');
+            if (body._lastHTML !== html) { body.innerHTML = html; body._lastHTML = html; }
+        }
+
+        for (const id of ['sessionsBody', 'bestsBody']) {
+            document.getElementById(id).addEventListener('pointerdown', e => {
+                if (e.button !== 0) return;
+                const toggle = e.target.closest('[data-toggle-session]');
+                if (toggle) {
+                    e.preventDefault();
+                    const k = toggle.dataset.toggleSession;
+                    if (openSessions.has(k)) openSessions.delete(k); else openSessions.add(k);
+                    renderSessions();
+                    return;
+                }
+                const el = e.target.closest('[data-review]');
+                if (!el) return;
+                e.preventDefault();
+                const [start, end] = el.dataset.review.split('|');
+                reviewRange(start, end);
+            });
+        }
+
+        function loadEncounters(more) {
+            const q = document.getElementById('mobSearch').value.trim();
+            const offset = more ? enc.items.length : 0;
+            const limit = more ? 200 : Math.max(200, enc.items.length);
+            fetch(`/api/encounters?q=${encodeURIComponent(q)}&offset=${offset}&limit=${limit}`)
+                .then(res => res.json())
+                .then(page => {
+                    enc.items = more ? enc.items.concat(page.encounters) : page.encounters;
+                    enc.total = page.total;
+                    enc.all = page.all;
+                    enc.version = page.version;
+                    renderEncounters();
+                    updateDeathPanel();
+                    if (enc.version !== extrasVersion) {
+                        clearTimeout(extrasTimer);
+                        extrasTimer = setTimeout(loadExtras, extrasVersion < 0 ? 0 : 3000);
+                    }
+                });
+        }
+
+        function loadoutOptions(selectedId) {
+            let html = `<option value="0"${selectedId ? '' : ' selected'}>No loadout</option>`;
+            for (const l of enc.loadouts) {
+                html += `<option value="${l.id}"${l.id === selectedId ? ' selected' : ''}>${escapeHtml(l.label)}</option>`;
+            }
+            return html;
+        }
+
+        function renderEncounters() {
+            const list = document.getElementById('encounterList');
+            const q = document.getElementById('mobSearch').value.trim();
+            let html;
+            if (enc.items.length === 0) {
+                html = `<div class="enc-empty">${q ? 'No encounters with “' + escapeHtml(q) + '”.' : 'No encounters yet. Fights show up here as they happen.'}</div>`;
+            } else {
+                html = enc.items.map(e => {
+                    const [date, time] = e.start.split('T');
+                    const day = new Date(date + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                    const more = e.other_mobs ? ` <span class="enc-more">+${e.other_mobs}</span>` : '';
+                    const live = e.in_progress ? '<span class="enc-live">LIVE</span>' : '';
+                    const dead = e.deaths ? `<span class="enc-dead" title="You died${e.killer ? ' (' + escapeHtml(e.killer) + ')' : ''}">💀${e.deaths > 1 ? '×' + e.deaths : ''}</span>` : '';
+                    const kills = e.kills ? ` · ${e.kills} kill${e.kills === 1 ? '' : 's'}` : '';
+                    const sel = enc.selected === e.start ? ' selected' : '';
+                    return `<div class="enc-row${sel}" role="button" tabindex="0" data-enc-start="${e.start}" data-enc-end="${e.end}" title="${escapeHtml(e.mobs.map(m => m.name + (m.kills ? ' ×' + m.kills : '')).join(', '))}">
+                        <span class="enc-name">${escapeHtml(e.name)}${more}${dead}${live}</span>
+                        <span class="enc-dps" title="Your DPS over active fighting time">${Math.round(e.your_dps).toLocaleString()}</span>
+                        <span class="enc-meta">${day} ${time.slice(0, 5)} · ${formatDuration(e.active_seconds)}${kills}
+                            <select class="enc-loadout" data-enc-loadout="${e.start}" aria-label="Loadout for this encounter">${loadoutOptions(e.loadout_id)}</select></span>
+                        <span class="enc-party" title="Party DPS">party ${Math.round(e.dps).toLocaleString()}</span>
+                    </div>`;
+                }).join('');
+            }
+            if (list._lastHTML !== html) { list.innerHTML = html; list._lastHTML = html; }
+            const moreBtn = document.getElementById('encountersMore');
+            moreBtn.hidden = enc.items.length >= enc.total;
+            moreBtn.textContent = `Show more (${(enc.total - enc.items.length).toLocaleString()} older)`;
+            document.getElementById('encountersCount').textContent = q
+                ? `${enc.total.toLocaleString()} of ${enc.all.toLocaleString()}` : (enc.all ? enc.all.toLocaleString() : '');
+        }
+
+        // Review one encounter: the whole dashboard shows exactly that fight.
+        // Clicking the selected one again goes back to the whole log.
+        function reviewEncounter(row) {
+            const start = row.dataset.encStart, end = row.dataset.encEnd;
+            const back = enc.selected === start;
+            enc.selected = back ? '' : start;
+            enc.reviewing = true;
+            reviewStart = '';
+            reviewKey = '';
+            renderEncounters();
+            updateDeathPanel();
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_time_range', start_time: back ? '' : start, end_time: back ? '' : end, mode: document.getElementById('modeSelect').value })
+            }).then(res => res.json()).then(data => {
+                enc.reviewing = false;
+                updateDashboard(data);
+                renderSessions();
+                renderBests();
+            }).catch(() => { enc.reviewing = false; });
+        }
+
+        const encList = document.getElementById('encounterList');
+        // Rows act on press so a live update can't swallow the click.
+        encList.addEventListener('pointerdown', e => {
+            if (e.button !== 0 || e.target.closest('select')) return;
+            const row = e.target.closest('.enc-row');
+            if (row) { e.preventDefault(); reviewEncounter(row); }
+        });
+        encList.addEventListener('keydown', e => {
+            const row = e.target.closest('.enc-row');
+            if (row && (e.key === 'Enter' || e.key === ' ') && e.target === row) { e.preventDefault(); reviewEncounter(row); }
+        });
+        encList.addEventListener('change', e => {
+            const sel = e.target.closest('[data-enc-loadout]');
+            if (!sel) return;
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'tag_encounter', start_time: sel.dataset.encLoadout, loadout_id: parseInt(sel.value, 10) })
+            }).then(() => loadEncounters(false));
+        });
+
+        let searchTimer = null;
+        document.getElementById('mobSearch').addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => {
+                loadEncounters(false);
+                if (window.lastData) updateDashboard(window.lastData);
+            }, 250);
+        });
+
+        document.getElementById('splitSeconds').addEventListener('change', e => {
+            const seconds = parseInt(e.target.value, 10);
+            if (!(seconds >= 1 && seconds <= 600)) return;
+            fetch('/api/control', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'set_split', seconds: seconds })
+            }).then(async res => {
+                if (!res.ok) throw new Error(await res.text());
+                return res.json();
+            }).then(data => updateDashboard(data)).catch(err => alert(err.message));
+        });
+
 
         function updateChar() {
             const char = document.getElementById('charInput').value;
@@ -792,21 +1975,97 @@
             });
         }
 
-        function saveBenchmark() {
-            const note = document.getElementById('benchmarkNote').value;
-            fetch('/api/benchmarks', {
+        function loadFile() {
+            const path = document.getElementById('logPathInput').value.trim();
+            if (!path) return;
+            fetch('/api/load-file', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ note: note })
-            }).then(() => {
-                document.getElementById('benchmarkNote').value = '';
+                body: JSON.stringify({ path: path })
+            }).then(async res => {
+                if (!res.ok) throw new Error(await res.text());
+                return res.json();
+            }).then(data => {
+                updateDashboard(data);
+            }).catch(err => {
+                console.error('File load error:', err);
+                alert(err.message);
             });
         }
 
-        function deleteBenchmark(id) {
-            fetch('/api/benchmarks?id=' + id, {
-                method: 'DELETE'
+        const browseState = { dir: '', parent: '' };
+
+        function openBrowser() {
+            document.getElementById('browseBackdrop').classList.add('active');
+            const current = document.getElementById('logPathInput').value.trim();
+            const startDir = current ? current.replace(/[\\/][^\\/]*$/, '') : '';
+            browseTo(startDir);
+        }
+
+        function closeBrowser() {
+            document.getElementById('browseBackdrop').classList.remove('active');
+        }
+
+        function formatSize(bytes) {
+            if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+            if (bytes >= 1024) return Math.round(bytes / 1024) + ' KB';
+            return bytes + ' B';
+        }
+
+        function browseTo(dir) {
+            const list = document.getElementById('browseList');
+            fetch('/api/browse?dir=' + encodeURIComponent(dir || '')).then(async res => {
+                if (!res.ok) throw new Error(await res.text());
+                return res.json();
+            }).then(data => {
+                browseState.dir = data.dir;
+                browseState.parent = data.parent;
+                document.getElementById('browseDir').value = data.dir;
+                document.getElementById('browseUp').disabled = !data.parent;
+                list.innerHTML = '';
+                if (data.entries.length === 0) {
+                    list.innerHTML = '<div class="browse-empty">This folder is empty.</div>';
+                    return;
+                }
+                const sep = data.dir.includes('\\') && !data.dir.includes('/') ? '\\' : '/';
+                for (const e of data.entries) {
+                    const row = document.createElement('div');
+                    const isLog = !e.is_dir && /^eqlog_.*\.txt$/i.test(e.name);
+                    row.className = 'browse-item' + (e.is_dir ? ' dir' : '') + (isLog ? ' eqlog' : '');
+                    const name = document.createElement('span');
+                    name.textContent = (e.is_dir ? '📁 ' : '') + e.name;
+                    const meta = document.createElement('span');
+                    meta.className = 'browse-meta';
+                    meta.textContent = e.is_dir ? '' : formatSize(e.size) + ' · ' + new Date(e.modified).toLocaleString();
+                    row.append(name, meta);
+                    const full = data.dir.replace(/[\\/]$/, '') + sep + e.name;
+                    row.onclick = () => {
+                        if (e.is_dir) {
+                            browseTo(full);
+                        } else {
+                            document.getElementById('logPathInput').value = full;
+                            closeBrowser();
+                            loadFile();
+                        }
+                    };
+                    list.appendChild(row);
+                }
+            }).catch(err => {
+                list.innerHTML = '';
+                const msg = document.createElement('div');
+                msg.className = 'browse-error';
+                msg.textContent = err.message;
+                list.appendChild(msg);
             });
+        }
+
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape') closeBrowser();
+        });
+
+        function toggleInfoPanel() {
+            const panel = document.getElementById('infoPanel');
+            panel.classList.toggle('active');
         }
     </script>
 </body>

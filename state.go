@@ -3,12 +3,15 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,10 +23,14 @@ type TargetData struct {
 	PetDamage   int64     `json:"pet_damage"`
 	TotalDamage int64     `json:"total_damage"`
 	Hits        int64     `json:"hits"`
+	Resisted    int64     `json:"resisted"`   // your spells and procs this mob resisted
+	SpellHits   int64     `json:"spell_hits"` // your spells and procs that landed on it
 	MaxHit      int64     `json:"max_hit"`
 	FirstSeen   time.Time `json:"first_seen"`
 	LastSeen    time.Time `json:"last_seen"`
 	IsDead      bool      `json:"is_dead"`
+	Duration    float64   `json:"duration_seconds"`
+	DPS         float64   `json:"dps"`
 }
 
 type PetData struct {
@@ -76,8 +83,9 @@ type StateSnapshot struct {
 	HealingDone   int64            `json:"healing_done"`
 	IncomingDmg   int64            `json:"incoming_damage"`
 	Criticals     int64            `json:"criticals"`
-	Resists       int64            `json:"resists"`
-	Procs         int64            `json:"procs"`
+	Resists       int64            `json:"resists"`         // mobs resisting (or immune to) your spells
+	ResistedByYou int64            `json:"resisted_by_you"` // mob spells you resisted
+	ProcHits      map[string]int64 `json:"proc_hits"`       // "Proc: Reaving Strike" -> times it hit
 	MissCount     int64            `json:"miss_count"`
 	StartTime     time.Time        `json:"start_time"`
 	Duration      float64          `json:"duration_seconds"`
@@ -97,6 +105,24 @@ type StateSnapshot struct {
 	ObservedPets  []string         `json:"observed_pets"`
 	PartyMembers  []*PlayerData    `json:"party_members"`
 	HealNeeded    []*TargetData    `json:"heal_needed"`
+	LogPath       string           `json:"log_path"`
+	LogDays       []LogDay         `json:"log_days"`
+	Enemies       []string         `json:"enemies"`
+
+	EncounterVersion int64     `json:"encounter_version"`
+	EncounterCount   int       `json:"encounter_count"`
+	SplitSeconds     int       `json:"split_seconds"`
+	Loadouts         []Loadout `json:"loadouts"`
+	CurrentLoadoutID int       `json:"current_loadout_id"`
+}
+
+// LogDay is one calendar day present in the log, with its first and last
+// timestamps, so the time range picker only offers days that exist.
+type LogDay struct {
+	Date  string `json:"date"`  // 2026-12-13
+	Label string `json:"label"` // Sun Dec 13
+	First string `json:"first"` // 09:35
+	Last  string `json:"last"`  // 23:55
 }
 
 type DamageRecord struct {
@@ -127,14 +153,25 @@ type State struct {
 	incomingDmg int64
 	criticals   int64
 	resists     int64
-	procs       int64
+	youResisted int64
 	missCount   int64
 
-	targets       map[string]*TargetData
-	healTargets   map[string]*TargetData
-	players       map[string]*PlayerData
-	petOwners     map[string]string
-	charmedMobs   map[string]string
+	targets     map[string]*TargetData // lowercase name -> the mob of that name being fought now
+	targetList  []*TargetData          // every mob fought, one entry per kill, oldest first
+	healTargets map[string]*TargetData
+	players     map[string]*PlayerData
+	petOwners   map[string]string
+	charmedMobs map[string]string
+	charmSpells map[string]string       // charmed mob (lowercase) -> spell that charmed it
+	logDays     map[string][2]time.Time // date -> first/last line seen, whatever the filter
+	castTimes   map[string]time.Time    // "caster|spell" (lowercase) -> when they last began casting it
+	procHits    map[string]int64        // "Proc: <spell>" -> hits
+	lastDay     struct {
+		y, d int
+		m    time.Month
+		key  string
+	}
+	lastCast      string // last spell you began casting/singing
 	meleeSubTypes map[string]int64
 	spellSubTypes map[string]int64
 	dotSubTypes   map[string]int64
@@ -145,10 +182,54 @@ type State struct {
 	filterStart  time.Time
 	filterEnd    time.Time
 	classifier   *EntityClassifier
+
+	// enemies are names marked as enemies in the dashboard (lowercase ->
+	// name as shown), saved in enemies.json so they stick between sessions.
+	enemies map[string]string
+
+	// tailStop is closed to stop the goroutine following the current log file.
+	tailStop chan struct{}
+
+	// checkpoints remember where each minute starts in the log file, so a
+	// time range can jump straight to its start instead of rereading the
+	// whole file. curOffset is the byte offset of the line being handled, or
+	// -1 when it isn't known.
+	checkpoints []logCheckpoint
+	curOffset   int64
+
+	// parsing is set while the log is being reread; live updates pause
+	// instead of queueing up behind it.
+	parsing atomic.Bool
+
+	// Encounters: every fight in the whole log, oldest first, and the one
+	// being added to. encVersion changes whenever the list does, so the
+	// dashboard knows to fetch it again.
+	encounters []*Encounter
+	curEnc     *Encounter
+	encVersion int64
+	live       bool // the line being handled was just written to the log
+
+	loadouts loadoutStore
+
+	lastYouCast time.Time // when you last began casting, for spotting summoned pets
+
+	// Deaths, sessions and experience, covering the whole log like encounters.
+	recap      []RecapLine // hits and heals on you in the last few seconds
+	deaths     []*Death
+	sessions   []*Session
+	curSession *Session
+	curSeg     *Segment
+	level      int       // from the last "Welcome to level N"
+	levelAt    time.Time // when that was
+}
+
+type logCheckpoint struct {
+	at     time.Time
+	offset int64
 }
 
 func NewStateManager(logPath, charName, petName string, port int, idleTimeoutSec int) (*State, error) {
-	if charName == "" {
+	if charName == "" && logPath != "" {
 		charName = extractCharName(logPath)
 	}
 
@@ -166,21 +247,195 @@ func NewStateManager(logPath, charName, petName string, port int, idleTimeoutSec
 		players:       make(map[string]*PlayerData),
 		petOwners:     make(map[string]string),
 		charmedMobs:   make(map[string]string),
+		charmSpells:   make(map[string]string),
+		castTimes:     make(map[string]time.Time),
+		procHits:      make(map[string]int64),
+		logDays:       make(map[string][2]time.Time),
+		curOffset:     -1,
 		meleeSubTypes: make(map[string]int64),
 		spellSubTypes: make(map[string]int64),
 		dotSubTypes:   make(map[string]int64),
 		damageHistory: make([]DamageRecord, 0),
 		benchmarks:    make([]*Benchmark, 0),
 		classifier:    NewEntityClassifier(charName, nil),
+		enemies:       make(map[string]string),
 	}
+	s.loadEnemies()
+	s.classifier.enemies = s.enemyKeysUnsafe()
+	s.loadLoadouts()
 
 	s.loadBenchmarks()
 	return s, nil
 }
 
+// Config is persisted to config.json so the last-used log file is remembered.
+type Config struct {
+	LogPath      string `json:"log_path"`
+	CharName     string `json:"char_name"`
+	SplitSeconds int    `json:"split_seconds,omitempty"` // encounter split gap
+}
+
+func LoadConfig() Config {
+	var c Config
+	data, err := os.ReadFile(dataPath("config.json"))
+	if err != nil {
+		return c
+	}
+	_ = json.Unmarshal(data, &c)
+	return c
+}
+
+func (s *State) SaveConfig() error {
+	s.mu.RLock()
+	c := Config{LogPath: s.logPath, CharName: s.charName, SplitSeconds: int(s.idleTimeout / time.Second)}
+	s.mu.RUnlock()
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dataPath("config.json"), data, 0644)
+}
+
+const enemiesFile = "enemies.json"
+
+func (s *State) loadEnemies() {
+	data, err := os.ReadFile(dataPath(enemiesFile))
+	if err != nil {
+		return
+	}
+	var names []string
+	if err := json.Unmarshal(data, &names); err != nil {
+		slog.Error("Couldn't read enemies file", "path", dataPath(enemiesFile), "error", err)
+		return
+	}
+	for _, n := range names {
+		if n = strings.TrimSpace(n); n != "" {
+			s.enemies[strings.ToLower(n)] = n
+		}
+	}
+}
+
+func (s *State) saveEnemiesUnsafe() {
+	data, _ := json.MarshalIndent(s.enemyNamesUnsafe(), "", "  ")
+	if err := os.WriteFile(dataPath(enemiesFile), data, 0644); err != nil {
+		slog.Error("Couldn't save enemies file", "path", dataPath(enemiesFile), "error", err)
+	}
+}
+
+func (s *State) enemyKeysUnsafe() map[string]bool {
+	keys := make(map[string]bool, len(s.enemies))
+	for k := range s.enemies {
+		keys[k] = true
+	}
+	return keys
+}
+
+func (s *State) enemyNamesUnsafe() []string {
+	names := make([]string, 0, len(s.enemies))
+	for _, n := range s.enemies {
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
+	return names
+}
+
+// SetEnemy marks (or unmarks) a name as an enemy, saves the list, and
+// rereads the log so past fights are counted the new way.
+func (s *State) SetEnemy(name string, enemy bool) {
+	name = cleanEntityName(name)
+	if name == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := strings.ToLower(name)
+	if enemy {
+		if strings.EqualFold(name, s.charName) {
+			return
+		}
+		s.enemies[key] = name
+	} else {
+		delete(s.enemies, key)
+	}
+	s.saveEnemiesUnsafe()
+	s.reparseLogUnsafe(true)
+}
+
+// SetSplitGap changes how many quiet seconds end an encounter, and rebuilds
+// the encounter list with it.
+func (s *State) SetSplitGap(seconds int) error {
+	if seconds < 1 || seconds > 600 {
+		return fmt.Errorf("the split time should be between 1 and 600 seconds")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.idleTimeout = time.Duration(seconds) * time.Second
+	// The list covers the whole log, so reread it all, then put back any
+	// range being reviewed.
+	fs, fe := s.filterStart, s.filterEnd
+	s.filterStart, s.filterEnd = time.Time{}, time.Time{}
+	s.reparseLogUnsafe(true)
+	if !fs.IsZero() || !fe.IsZero() {
+		s.filterStart, s.filterEnd = fs, fe
+		s.reparseLogUnsafe(true)
+	}
+	return nil
+}
+
+func (s *State) IsFileLoaded() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.logPath != ""
+}
+
+// LoadLog switches to a new log file: it parses the whole file up front, then
+// follows it for new lines so Clear/Start can move into live mode.
+func (s *State) LoadLog(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory", path)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.tailStop != nil {
+		close(s.tailStop)
+		s.tailStop = nil
+	}
+
+	s.logPath = path
+	if extracted := extractCharName(path); extracted != "Player" {
+		s.charName = extracted
+	}
+	s.filterStart = time.Time{}
+	s.filterEnd = time.Time{}
+	s.petName = ""
+	s.logDays = make(map[string][2]time.Time)
+	s.checkpoints = nil
+
+	offset := s.reparseLogUnsafe(false)
+
+	stop := make(chan struct{})
+	s.tailStop = stop
+	go func() {
+		if err := s.followLog(path, offset, stop); err != nil {
+			slog.Error("Log tailing stopped", "path", path, "error", err)
+		}
+	}()
+	return nil
+}
+
+// extractCharName reads "Ichur" from .../eqlog_Ichur_neriak.txt. Both / and
+// \ count as folder separators, so Windows paths work on any system.
 func extractCharName(path string) string {
-	parts := strings.Split(path, "/")
-	filename := parts[len(parts)-1]
+	filename := path
+	if i := strings.LastIndexAny(path, `/\`); i >= 0 {
+		filename = path[i+1:]
+	}
 	if strings.HasPrefix(filename, "eqlog_") {
 		trimmed := strings.TrimPrefix(filename, "eqlog_")
 		idx := strings.Index(trimmed, "_")
@@ -192,7 +447,7 @@ func extractCharName(path string) string {
 }
 
 func (s *State) loadBenchmarks() {
-	data, err := os.ReadFile("benchmarks.json")
+	data, err := os.ReadFile(dataPath("benchmarks.json"))
 	if err != nil {
 		return
 	}
@@ -217,7 +472,7 @@ func (s *State) SaveBenchmark(note string) *Benchmark {
 	s.benchmarks = append(s.benchmarks, b)
 
 	data, _ := json.MarshalIndent(s.benchmarks, "", "  ")
-	_ = os.WriteFile("benchmarks.json", data, 0644)
+	_ = os.WriteFile(dataPath("benchmarks.json"), data, 0644)
 	return b
 }
 
@@ -233,7 +488,7 @@ func (s *State) DeleteBenchmark(id int) {
 	}
 	s.benchmarks = filtered
 	data, _ := json.MarshalIndent(s.benchmarks, "", "  ")
-	_ = os.WriteFile("benchmarks.json", data, 0644)
+	_ = os.WriteFile(dataPath("benchmarks.json"), data, 0644)
 }
 
 func (s *State) SetMode(mode string) {
@@ -269,20 +524,28 @@ func (s *State) resetTrackingUnsafe(preservePetOwners bool) {
 	s.incomingDmg = 0
 	s.criticals = 0
 	s.resists = 0
-	s.procs = 0
+	s.youResisted = 0
+	s.procHits = make(map[string]int64)
+	s.castTimes = make(map[string]time.Time)
 	s.missCount = 0
 	s.targets = make(map[string]*TargetData)
+	s.targetList = nil
 	s.healTargets = make(map[string]*TargetData)
 	s.players = make(map[string]*PlayerData)
 	if !preservePetOwners {
 		s.petOwners = make(map[string]string)
 		s.charmedMobs = make(map[string]string)
+		s.charmSpells = make(map[string]string)
 	}
 	s.meleeSubTypes = make(map[string]int64)
 	s.spellSubTypes = make(map[string]int64)
 	s.dotSubTypes = make(map[string]int64)
 	s.damageHistory = make([]DamageRecord, 0)
 	s.classifier = NewEntityClassifier(s.charName, nil)
+	s.classifier.enemies = s.enemyKeysUnsafe()
+	for pet := range s.petOwners {
+		s.classifier.roles[strings.ToLower(pet)] = RolePet
+	}
 }
 
 func (s *State) ReparseLog() {
@@ -328,35 +591,62 @@ func (s *State) RemovePlayer(name string) {
 	}
 }
 
-func (s *State) SetTimeRange(startTimeStr, endTimeStr string, mode string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.mode = mode
-	if startTimeStr != "" {
-		if t, err := time.Parse("2006-01-02T15:04", startTimeStr); err == nil {
-			s.filterStart = t
-		} else if t, err := time.Parse(time.RFC3339, startTimeStr); err == nil {
-			s.filterStart = t
-		}
-	} else {
-		s.filterStart = time.Time{}
+// parsePickerTime reads a datetime-local value. Browsers send it with or
+// without seconds; it's read in local time to match the log's timestamps.
+func parsePickerTime(v string) (t time.Time, hasSeconds bool, err error) {
+	v = strings.TrimSpace(v)
+	if t, err := time.ParseInLocation("2006-01-02T15:04", v, time.Local); err == nil {
+		return t, false, nil
 	}
-
-	if endTimeStr != "" {
-		if t, err := time.Parse("2006-01-02T15:04", endTimeStr); err == nil {
-			s.filterEnd = t
-		} else if t, err := time.Parse(time.RFC3339, endTimeStr); err == nil {
-			s.filterEnd = t
-		}
-	} else {
-		s.filterEnd = time.Time{}
+	if t, err := time.ParseInLocation("2006-01-02T15:04:05", v, time.Local); err == nil {
+		return t, true, nil
 	}
-
-	s.reparseLogUnsafe(true)
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t.In(time.Local), true, nil
+	}
+	return time.Time{}, false, fmt.Errorf("can't read the time %q", v)
 }
 
-func (s *State) reparseLogUnsafe(preservePetOwners bool) {
+// SetTimeRange reparses the log keeping only lines between start and end.
+// An empty value leaves that side open. A minute-precision end includes the
+// whole minute, so 20:00 to 20:05 covers 20:05:59.
+func (s *State) SetTimeRange(startTimeStr, endTimeStr string, mode string) error {
+	var start, end time.Time
+	if strings.TrimSpace(startTimeStr) != "" {
+		t, _, err := parsePickerTime(startTimeStr)
+		if err != nil {
+			return err
+		}
+		start = t
+	}
+	if strings.TrimSpace(endTimeStr) != "" {
+		t, hasSeconds, err := parsePickerTime(endTimeStr)
+		if err != nil {
+			return err
+		}
+		if !hasSeconds {
+			t = t.Add(59 * time.Second)
+		}
+		end = t
+	}
+	if !start.IsZero() && !end.IsZero() && end.Before(start) {
+		return fmt.Errorf("the end time is before the start time")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if mode != "" {
+		s.mode = mode
+	}
+	s.filterStart = start
+	s.filterEnd = end
+	s.reparseLogUnsafe(true)
+	return nil
+}
+
+// reparseLogUnsafe rebuilds all stats from the start of the log file and
+// returns the byte offset just past the last complete line it read.
+func (s *State) reparseLogUnsafe(preservePetOwners bool) int64 {
 	s.resetTrackingUnsafe(preservePetOwners)
 	for pet := range s.petOwners {
 		s.classifier.roles[strings.ToLower(pet)] = RolePet
@@ -364,25 +654,269 @@ func (s *State) reparseLogUnsafe(preservePetOwners bool) {
 	s.started = true
 	s.stopped = false
 
+	// A read of the whole log rebuilds the encounter list from scratch.
+	if s.trackingEncountersUnsafe() {
+		s.resetEncountersUnsafe()
+	}
+	if s.logPath == "" {
+		return 0
+	}
 	file, err := os.Open(s.logPath)
 	if err != nil {
-		return
+		slog.Error("Failed to open log file", "path", s.logPath, "error", err)
+		return 0
 	}
 	defer file.Close()
 
-	reader := bufio.NewReader(file)
+	s.parsing.Store(true)
+	defer s.parsing.Store(false)
+	started := time.Now()
+
+	// With a start time and a map of the file, begin at the minute just
+	// before it. Otherwise read from the top and (re)build the map.
+	var offset int64
+	if !s.filterStart.IsZero() && len(s.checkpoints) > 0 {
+		i := sort.Search(len(s.checkpoints), func(i int) bool { return s.checkpoints[i].at.After(s.filterStart) })
+		if i > 0 {
+			offset = s.checkpoints[i-1].offset
+		}
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			offset = 0
+			file.Seek(0, io.SeekStart)
+		}
+	} else if s.filterStart.IsZero() && s.filterEnd.IsZero() {
+		s.checkpoints = s.checkpoints[:0]
+	}
+	recordCheckpoints := offset == 0 && s.filterStart.IsZero() && s.filterEnd.IsZero()
+
+	reader := bufio.NewReaderSize(file, 1<<20)
 	lineCount := 0
 	for {
 		line, err := reader.ReadString('\n')
-		if len(line) > 0 {
-			lineCount++
-			s.handleLineUnsafe(line)
-		}
 		if err != nil {
+			// A trailing line without a newline is still being written;
+			// the tailer will pick it up once it is complete.
 			break
 		}
+		// The log is in time order, so stop once we're past the end time.
+		if !s.filterEnd.IsZero() {
+			if ts, _, ok := ParseLogLine(line); ok && !ts.IsZero() && ts.After(s.filterEnd) {
+				break
+			}
+		}
+		if recordCheckpoints {
+			s.curOffset = offset
+		}
+		offset += int64(len(line))
+		lineCount++
+		s.handleLineUnsafe(line)
 	}
-	slog.Info("Reparsed log file", "path", s.logPath, "lines_read", lineCount, "total_damage", s.totalDamage)
+	s.curOffset = -1
+	slog.Info("Parsed log file", "path", s.logPath, "lines_read", lineCount, "total_damage", s.totalDamage, "took", time.Since(started).Round(time.Millisecond))
+	return offset
+}
+
+// resolveDamageSourceUnsafe maps a damage event to the party member who
+// should get credit, and reports false when the attacker isn't in the party.
+func (s *State) resolveDamageSourceUnsafe(event CombatEvent) (source, petName string, credited bool) {
+	source = event.Source
+	petName = event.PetName
+
+	if charmer, isCharmed := s.charmedMobs[strings.ToLower(source)]; isCharmed {
+		// The same mob shows up as "Froglok dar knight" at the start of a
+		// line and "froglok dar knight" mid-line; keep one pet entry.
+		display := source
+		if lower := strings.ToLower(display); !strings.HasPrefix(lower, "a ") && !strings.HasPrefix(lower, "an ") {
+			display = strings.ToUpper(display[:1]) + display[1:]
+		}
+		return charmer, display + " (Charmed)", true
+	}
+
+	if petName == "" && isPetSource(source, s.petName, s.petOwners) {
+		petName = source
+	}
+	if petName != "" {
+		if owner, ok := s.petOwners[petName]; ok && owner != "" {
+			return owner, petName, true
+		}
+		if owner, ok := extractPetOwner(petName); ok && owner != "" {
+			s.petOwners[petName] = owner
+			return owner, petName, true
+		}
+		if s.petName != "" && strings.EqualFold(petName, s.petName) {
+			return s.charName, petName, true
+		}
+		// Only guessed to be a pet from its name (e.g. "a ... skeleton");
+		// without an owner it's treated like any other NPC.
+		petName = ""
+	}
+
+	if strings.EqualFold(source, s.charName) || strings.EqualFold(source, "you") || s.classifier.IsPlayer(source) {
+		return source, "", true
+	}
+	return source, "", false
+}
+
+// spellBaseName drops a trailing rank so "Allure VII" matches the wear-off
+// message "Your Allure spell has worn off of ...".
+func spellBaseName(spell string) string {
+	spell = strings.TrimSpace(spell)
+	if idx := strings.LastIndex(spell, " "); idx > 0 {
+		rank := spell[idx+1:]
+		if strings.Trim(rank, "IVXLC") == "" || strings.Trim(rank, "0123456789") == "" {
+			return spell[:idx]
+		}
+	}
+	return spell
+}
+
+// trackCharmUnsafe follows which spell charmed each pet and ends the charm
+// when that spell (and only that spell) wears off. It doesn't depend on the
+// charm spell's name, so any charm line (Allure, Beguile, a bard song, ...)
+// works. Returns true if the line was fully handled.
+func (s *State) trackCharmUnsafe(msg string) bool {
+	for _, prefix := range []string{"You begin casting ", "You begin singing "} {
+		if strings.HasPrefix(msg, prefix) {
+			s.lastCast = spellBaseName(strings.TrimSuffix(strings.TrimPrefix(msg, prefix), "."))
+			return true
+		}
+	}
+
+	if strings.Contains(msg, "Your charm spell has worn off.") || strings.Contains(msg, "You lose control of your pet.") {
+		s.charmedMobs = make(map[string]string)
+		s.charmSpells = make(map[string]string)
+		s.petName = ""
+		return true
+	}
+
+	const wornOff = " spell has worn off of "
+	if strings.HasPrefix(msg, "Your ") {
+		if idx := strings.Index(msg, wornOff); idx > 0 {
+			spell := spellBaseName(msg[len("Your "):idx])
+			name := strings.ToLower(cleanEntityName(strings.TrimSuffix(msg[idx+len(wornOff):], ".")))
+			charmSpell, charmed := s.charmSpells[name]
+			// If we never saw what charmed it, we can't tell which
+			// wear-off ends the charm, so leave it in place.
+			if charmed && charmSpell != "" && strings.EqualFold(spell, charmSpell) {
+				delete(s.charmedMobs, name)
+				delete(s.charmSpells, name)
+				if strings.EqualFold(s.petName, name) {
+					s.petName = ""
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// preferMidLineName keeps the spelling EQ uses mid-sentence: "corrupted wooly
+// mammoth" rather than the capitalized "Corrupted wooly mammoth" it prints at
+// the start of a line. Proper names are capitalized both ways.
+func (s *State) preferMidLineName(t *TargetData, seen string) {
+	if t.Name == seen || len(seen) == 0 || len(t.Name) == 0 {
+		return
+	}
+	if seen[0] >= 'a' && seen[0] <= 'z' && t.Name[0] >= 'A' && t.Name[0] <= 'Z' {
+		t.Name = seen
+	}
+}
+
+// handleLineAt handles a line read live from the log at a known offset, so
+// it extends the map of minutes used to jump to a time range.
+func (s *State) handleLineAt(line string, offset int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.curOffset = offset
+	s.live = true
+	s.handleLineUnsafe(line)
+	s.live = false
+	s.curOffset = -1
+}
+
+// targetForUnsafe returns the row for the mob of this name being fought now,
+// starting a new row if there isn't one or the last one of that name died.
+func (s *State) targetForUnsafe(name string, timestamp time.Time) *TargetData {
+	// Names differ only by the capital EQ adds at the start of a line
+	// ("Corrupted wooly mammoth ..." vs "You slash corrupted wooly mammoth"),
+	// so match them case-insensitively. Once a mob of that name has died, the
+	// next hit on that name is a new mob and gets its own row.
+	key := strings.ToLower(name)
+	t, exists := s.targets[key]
+	if !exists || t.IsDead {
+		t = &TargetData{
+			Name:      name,
+			FirstSeen: timestamp,
+			LastSeen:  timestamp,
+		}
+		s.targets[key] = t
+		s.targetList = append(s.targetList, t)
+	} else {
+		s.preferMidLineName(t, name)
+		if t.FirstSeen.IsZero() || timestamp.Before(t.FirstSeen) {
+			t.FirstSeen = timestamp
+		}
+		if timestamp.After(t.LastSeen) {
+			t.LastSeen = timestamp
+		}
+	}
+	return t
+}
+
+// castRecentlyUnsafe reports whether caster began casting spell within the
+// last 30 seconds. Spells you cast land within about 10 seconds (rain spells
+// and songs included), so a hit outside that window came from a proc.
+func (s *State) castRecentlyUnsafe(caster, spell string, at time.Time) bool {
+	cast, ok := s.castTimes[strings.ToLower(caster)+"|"+strings.ToLower(spell)]
+	return ok && !at.Before(cast) && at.Sub(cast) <= 30*time.Second
+}
+
+// trackCastUnsafe notes "You begin casting X." and "<Name> begins casting X."
+// (or singing). It returns true when the line needs nothing more; other
+// players' casts still go on to the classifier.
+func (s *State) trackCastUnsafe(msg string, at time.Time) bool {
+	if !strings.Contains(msg, " begin") {
+		return false
+	}
+	for _, prefix := range []string{"You begin casting ", "You begin singing "} {
+		if strings.HasPrefix(msg, prefix) {
+			spell := spellBaseName(strings.TrimSuffix(strings.TrimPrefix(msg, prefix), "."))
+			s.castTimes[strings.ToLower(s.charName)+"|"+strings.ToLower(spell)] = at
+			s.lastYouCast = at
+			return false // the charm tracker also wants this line
+		}
+	}
+	for _, marker := range []string{" begins casting ", " begins singing "} {
+		if idx := strings.Index(msg, marker); idx > 0 {
+			caster := cleanEntityName(msg[:idx])
+			spell := spellBaseName(strings.TrimSuffix(msg[idx+len(marker):], "."))
+			s.castTimes[strings.ToLower(caster)+"|"+strings.ToLower(spell)] = at
+			return false
+		}
+	}
+	return false
+}
+
+// isPartyUnsafe reports whether name is you, a groupmate, or a pet of yours
+// or a groupmate's (summoned, charmed, or "<Player>`s warder").
+func (s *State) isPartyUnsafe(name string) bool {
+	if name == "" {
+		return false
+	}
+	lower := strings.ToLower(name)
+	if lower == "you" || strings.EqualFold(name, s.charName) || s.charmedMobs[lower] != "" {
+		return true
+	}
+	if _, ok := s.petOwners[name]; ok {
+		return true
+	}
+	if owner, ok := extractPetOwner(name); ok {
+		return s.classifier.IsPlayer(owner)
+	}
+	if s.petName != "" && strings.EqualFold(name, s.petName) {
+		return true
+	}
+	return s.classifier.IsPlayer(name)
 }
 
 func (s *State) HandleLine(line string) {
@@ -429,6 +963,30 @@ func (s *State) handleLineUnsafe(line string) {
 		return
 	}
 
+	if !timestamp.IsZero() && s.curOffset >= 0 {
+		n := len(s.checkpoints)
+		if n == 0 || timestamp.Truncate(time.Minute).After(s.checkpoints[n-1].at.Truncate(time.Minute)) {
+			s.checkpoints = append(s.checkpoints, logCheckpoint{at: timestamp, offset: s.curOffset})
+		}
+	}
+
+	if !timestamp.IsZero() {
+		// Formatting the date every line is costly; most lines share a day.
+		if y, m, d := timestamp.Date(); y != s.lastDay.y || m != s.lastDay.m || d != s.lastDay.d {
+			s.lastDay.y, s.lastDay.m, s.lastDay.d = y, m, d
+			s.lastDay.key = timestamp.Format("2006-01-02")
+		}
+		day := s.lastDay.key
+		span, seen := s.logDays[day]
+		if !seen || timestamp.Before(span[0]) {
+			span[0] = timestamp
+		}
+		if timestamp.After(span[1]) {
+			span[1] = timestamp
+		}
+		s.logDays[day] = span
+	}
+
 	if !s.filterStart.IsZero() && timestamp.Before(s.filterStart) {
 		return
 	}
@@ -436,34 +994,73 @@ func (s *State) handleLineUnsafe(line string) {
 		return
 	}
 
-	// Check for slain / death messages
-	var slainTarget string
-	if strings.HasPrefix(msg, "You have slain ") {
-		slainTarget = strings.TrimSuffix(strings.TrimPrefix(msg, "You have slain "), "!")
-	} else if idx := strings.Index(msg, " has been slain by "); idx != -1 {
-		slainTarget = msg[:idx]
-	} else if idx := strings.Index(msg, " was slain by "); idx != -1 {
-		slainTarget = msg[:idx]
+	if s.trackingEncountersUnsafe() {
+		s.trackSessionLineUnsafe(timestamp, msg)
+		if s.trackDeathUnsafe(timestamp, msg) {
+			return
+		}
 	}
 
+	// Check for slain / death messages
+	var slainTarget, killer string
+	if !strings.Contains(msg, " slain ") {
+		// not a death message
+	} else if strings.HasPrefix(msg, "You have slain ") {
+		slainTarget = strings.TrimSuffix(strings.TrimPrefix(msg, "You have slain "), "!")
+		killer = s.charName
+	} else if idx := strings.Index(msg, " has been slain by "); idx != -1 {
+		slainTarget = msg[:idx]
+		killer = strings.TrimSuffix(msg[idx+len(" has been slain by "):], "!")
+	} else if idx := strings.Index(msg, " was slain by "); idx != -1 {
+		slainTarget = msg[:idx]
+		killer = strings.TrimSuffix(msg[idx+len(" was slain by "):], "!")
+	}
+
+	// Your charmed pet dying ends the charm.
 	if slainTarget != "" {
+		if key := strings.ToLower(cleanEntityName(slainTarget)); s.charmedMobs[key] != "" {
+			delete(s.charmedMobs, key)
+			delete(s.charmSpells, key)
+			if strings.EqualFold(s.petName, key) {
+				s.petName = ""
+			}
+			slainTarget = "" // not a kill
+		}
+	}
+
+	// It's a kill only when someone on your side did it; "X has been slain
+	// by Trakanon!" is one of yours (or another mob) dying, not a kill.
+	if slainTarget != "" && s.isPartyUnsafe(cleanEntityName(killer)) {
 		targetName := cleanEntityName(slainTarget)
 		_, targetIsPet := extractPetOwner(targetName)
 		if targetName != "" && !strings.EqualFold(targetName, "YOU") && !s.classifier.IsPlayer(targetName) && !targetIsPet {
-			if t, exists := s.targets[targetName]; exists {
+			// Only mobs the party actually fought get a row; kills by others
+			// of mobs we never touched would just be noise.
+			if t, exists := s.targets[strings.ToLower(targetName)]; exists && !t.IsDead {
+				s.noteKillUnsafe(timestamp, targetName)
 				t.IsDead = true
 				if timestamp.After(t.LastSeen) {
 					t.LastSeen = timestamp
 				}
-			} else {
-				s.targets[targetName] = &TargetData{
-					Name:      targetName,
-					FirstSeen: timestamp,
-					LastSeen:  timestamp,
-					IsDead:    true,
-				}
+				s.preferMidLineName(t, targetName)
 			}
 		}
+	}
+
+	if s.trackCastUnsafe(msg, timestamp) {
+		return
+	}
+	// A summoned pet answers "Following you, Master." right after you cast
+	// the summon. Others' pets say it too, so only count it just after a cast.
+	if idx := strings.Index(msg, " says, 'Following you, Master.'"); idx > 0 && !s.lastYouCast.IsZero() && timestamp.Sub(s.lastYouCast) <= 15*time.Second {
+		if pet := cleanEntityName(msg[:idx]); pet != "" && !strings.EqualFold(pet, s.charName) && s.enemies[strings.ToLower(pet)] == "" {
+			s.petOwners[pet] = s.charName
+			s.classifier.roles[strings.ToLower(pet)] = RolePet
+		}
+		return
+	}
+	if s.trackCharmUnsafe(msg) {
+		return
 	}
 
 	event, matched := ParseCombatMessage(msg, s.charName, s.petName, s.classifier)
@@ -471,18 +1068,69 @@ func (s *State) handleLineUnsafe(line string) {
 		return
 	}
 
+	// One of your "... by <spell>" hits from a spell you haven't just cast
+	// came from a proc. It's counted with melee, under its own name.
+	// (Groupmates' hits stay as spells: their cast lines are often missing.)
+	isProc := false
+	if event.DamageType == "Spell" && event.Spell != "" && event.PetName == "" &&
+		strings.EqualFold(event.Source, s.charName) && !s.castRecentlyUnsafe(event.Source, event.Spell, timestamp) {
+		isProc = true
+		event.DamageType = "Melee"
+		event.SubType = "Proc: " + event.Spell
+	}
+	// Your own spell (or proc) landing on a mob, for its resist rate.
+	yourSpellLanded := (event.DamageType == "Spell" && event.SubType != "Damage Shield" || isProc) &&
+		strings.EqualFold(event.Source, s.charName)
+
 	if event.DamageType == "Charm" {
 		charmedName := cleanEntityName(event.Target)
 		s.petName = charmedName
 		s.charmedMobs[strings.ToLower(charmedName)] = s.normalizePlayerName(s.charName)
+		s.charmSpells[strings.ToLower(charmedName)] = s.lastCast
 		return
 	}
 
-	// Clear charmed pet state when charm wears off
-	if strings.Contains(msg, "Your charm spell has worn off.") || strings.Contains(msg, "You lose control of your pet.") {
-		s.charmedMobs = make(map[string]string)
-		s.petName = ""
-		return
+	// Work out who in the party gets credit for outgoing damage. Anything
+	// that isn't you, a groupmate, or a known pet is an NPC fighting
+	// something else (mob vs mob, mob vs charmed pet) and is ignored.
+	var source, petName string
+	switch event.DamageType {
+	case "Melee", "Spell", "DoT", "Pet":
+		var credited bool
+		source, petName, credited = s.resolveDamageSourceUnsafe(event)
+		if !credited {
+			return
+		}
+	}
+
+	// Add the line to the encounter list (which covers the whole log, whatever
+	// is being shown).
+	switch event.DamageType {
+	case "Melee", "Spell", "DoT", "Pet":
+		if mob := cleanEntityName(event.Target); event.Amount > 0 && mob != "" && !strings.EqualFold(mob, "you") {
+			yours := strings.EqualFold(source, s.charName)
+			s.noteCombatUnsafe(timestamp, mob, true, yours, event.Amount)
+			if yours {
+				s.noteYourDamageUnsafe(timestamp, event.Amount, petName != "", hitLabel(event), mob)
+			}
+		}
+	case "Incoming":
+		mob := cleanEntityName(event.Source)
+		if s.classifier.IsPlayer(mob) || strings.EqualFold(mob, "you") {
+			mob = ""
+		}
+		if event.Amount > 0 {
+			s.noteCombatUnsafe(timestamp, mob, false, false, event.Amount)
+			if victim := cleanEntityName(event.Target); strings.EqualFold(victim, "you") || strings.EqualFold(victim, s.charName) {
+				s.noteRecapUnsafe(timestamp, cleanEntityName(event.Source), event.Amount, false, msg)
+			}
+		}
+	case "Healing":
+		target := cleanEntityName(event.Target)
+		self := strings.EqualFold(target, "himself") || strings.EqualFold(target, "herself") || strings.EqualFold(target, "itself") || strings.EqualFold(target, "self") || target == ""
+		if strings.EqualFold(target, "you") || strings.EqualFold(target, s.charName) || (self && strings.EqualFold(event.Source, s.charName)) {
+			s.noteRecapUnsafe(timestamp, cleanEntityName(event.Source), event.Amount, true, msg)
+		}
 	}
 
 	if s.mode == "auto" {
@@ -539,12 +1187,16 @@ func (s *State) handleLineUnsafe(line string) {
 		return
 
 	case "Resist":
-		s.resists++
+		if event.SubType == "you_resisted" {
+			s.youResisted++
+		} else {
+			s.resists++
+			if name := cleanEntityName(event.Target); name != "" && !s.classifier.IsPlayer(name) {
+				s.targetForUnsafe(name, timestamp).Resisted++
+			}
+		}
 		return
 
-	case "Proc":
-		s.procs++
-		return
 	}
 
 	if strings.EqualFold(event.SubType, "crit") || strings.EqualFold(event.SubType, "Critical") {
@@ -552,30 +1204,6 @@ func (s *State) handleLineUnsafe(line string) {
 	}
 
 	s.totalDamage += event.Amount
-
-	source := event.Source
-	petName := event.PetName
-
-	if charmer, isCharmed := s.charmedMobs[strings.ToLower(source)]; isCharmed && event.DamageType != "Incoming" {
-		petName = source + " (Charmed)"
-		source = charmer
-	}
-
-	if petName == "" && isPetSource(source, s.petName, s.petOwners) {
-		petName = source
-	}
-	if petName != "" {
-		if owner, ok := s.petOwners[petName]; ok && owner != "" {
-			source = owner
-		} else if owner, ok := extractPetOwner(petName); ok && owner != "" {
-			s.petOwners[petName] = owner
-			source = owner
-		} else if s.petName != "" && strings.EqualFold(petName, s.petName) {
-			source = s.charName
-		} else {
-			source = s.charName
-		}
-	}
 
 	p := s.getOrCreatePlayerUnsafe(source)
 	p.Hits++
@@ -677,21 +1305,12 @@ func (s *State) handleLineUnsafe(line string) {
 		return
 	}
 
-	t, exists := s.targets[cleanTarget]
-	if !exists {
-		t = &TargetData{
-			Name:      cleanTarget,
-			FirstSeen: timestamp,
-			LastSeen:  timestamp,
-		}
-		s.targets[cleanTarget] = t
-	} else {
-		if t.FirstSeen.IsZero() || timestamp.Before(t.FirstSeen) {
-			t.FirstSeen = timestamp
-		}
-		if timestamp.After(t.LastSeen) {
-			t.LastSeen = timestamp
-		}
+	if isProc {
+		s.procHits[event.SubType]++
+	}
+	t := s.targetForUnsafe(cleanTarget, timestamp)
+	if yourSpellLanded {
+		t.SpellHits++
 	}
 	t.Hits++
 	t.TotalDamage += event.Amount
@@ -756,38 +1375,38 @@ func (s *State) getSnapshotUnsafe() StateSnapshot {
 	rolling30 = float64(sum30) / 30.0
 
 	// Build sorted Encounter Targets slice
-	targetsSlice := make([]*TargetData, 0, len(s.targets))
-	for _, t := range s.targets {
-		targetsSlice = append(targetsSlice, t)
+	// Newest first, the mob you're fighting now on top. Capped so a long
+	// farming session doesn't flood the live updates.
+	const maxTargetRows = 500
+	targetsSlice := make([]*TargetData, 0, min(len(s.targetList), maxTargetRows))
+	for i := len(s.targetList) - 1; i >= 0 && len(targetsSlice) < maxTargetRows; i-- {
+		orig := s.targetList[i]
+		t := *orig
+		t.Duration = t.LastSeen.Sub(t.FirstSeen).Seconds() + 1 // timestamps are whole seconds
+		t.DPS = float64(t.TotalDamage) / t.Duration
+		targetsSlice = append(targetsSlice, &t)
 	}
-	sort.Slice(targetsSlice, func(i, j int) bool {
-		t1 := targetsSlice[i]
-		t2 := targetsSlice[j]
-		if t1.IsDead != t2.IsDead {
-			return !t1.IsDead
+	sort.SliceStable(targetsSlice, func(i, j int) bool {
+		if targetsSlice[i].IsDead != targetsSlice[j].IsDead {
+			return !targetsSlice[i].IsDead
 		}
-		if !t1.FirstSeen.Equal(t2.FirstSeen) {
-			return t1.FirstSeen.After(t2.FirstSeen)
-		}
-		if !t1.LastSeen.Equal(t2.LastSeen) {
-			return t1.LastSeen.After(t2.LastSeen)
-		}
-		return t1.Name < t2.Name
+		return false
 	})
-	if len(targetsSlice) > 20 {
-		targetsSlice = targetsSlice[:20]
-	}
 
 	// Build sorted Heal Targets slice
 	healTargetsSlice := make([]*TargetData, 0, len(s.healTargets))
 	for _, ht := range s.healTargets {
 		healTargetsSlice = append(healTargetsSlice, ht)
 	}
+	// Ties broken by name, so rows don't swap places between updates.
 	sort.Slice(healTargetsSlice, func(i, j int) bool {
-		return healTargetsSlice[i].TotalDamage > healTargetsSlice[j].TotalDamage
+		if healTargetsSlice[i].TotalDamage != healTargetsSlice[j].TotalDamage {
+			return healTargetsSlice[i].TotalDamage > healTargetsSlice[j].TotalDamage
+		}
+		return healTargetsSlice[i].Name < healTargetsSlice[j].Name
 	})
-	if len(healTargetsSlice) > 20 {
-		healTargetsSlice = healTargetsSlice[:20]
+	if len(healTargetsSlice) > maxTargetRows {
+		healTargetsSlice = healTargetsSlice[:maxTargetRows]
 	}
 
 	// Build Players / PartyMembers slice with calculated DPS and deep-copied Pets
@@ -824,7 +1443,13 @@ func (s *State) getSnapshotUnsafe() StateSnapshot {
 		players = append(players, &pCopy)
 	}
 	sort.Slice(players, func(i, j int) bool {
-		return players[i].TotalDamage > players[j].TotalDamage
+		if players[i].TotalDamage != players[j].TotalDamage {
+			return players[i].TotalDamage > players[j].TotalDamage
+		}
+		if players[i].HealingDone != players[j].HealingDone {
+			return players[i].HealingDone > players[j].HealingDone
+		}
+		return players[i].Name < players[j].Name
 	})
 
 	observedPetsMap := make(map[string]bool)
@@ -849,7 +1474,9 @@ func (s *State) getSnapshotUnsafe() StateSnapshot {
 	sort.Strings(observedPets)
 
 	status := "Live"
-	if s.stopped {
+	if s.logPath == "" && len(s.damageHistory) == 0 && s.totalDamage == 0 && s.incomingDmg == 0 {
+		status = "Empty"
+	} else if s.stopped {
 		status = "Stopped"
 	} else if !s.filterStart.IsZero() || !s.filterEnd.IsZero() {
 		status = "Review"
@@ -880,6 +1507,11 @@ func (s *State) getSnapshotUnsafe() StateSnapshot {
 		dotSubsCopy[k] = v
 	}
 
+	currentLoadoutID := 0
+	if l := s.currentLoadoutUnsafe(); l != nil {
+		currentLoadoutID = l.ID
+	}
+
 	return StateSnapshot{
 		Mode:          s.mode,
 		Status:        status,
@@ -892,7 +1524,8 @@ func (s *State) getSnapshotUnsafe() StateSnapshot {
 		IncomingDmg:   s.incomingDmg,
 		Criticals:     s.criticals,
 		Resists:       s.resists,
-		Procs:         s.procs,
+		ResistedByYou: s.youResisted,
+		ProcHits:      maps.Clone(s.procHits),
 		MissCount:     s.missCount,
 		StartTime:     s.startTime,
 		Duration:      duration,
@@ -912,38 +1545,71 @@ func (s *State) getSnapshotUnsafe() StateSnapshot {
 		ObservedPets:  observedPets,
 		PartyMembers:  players,
 		HealNeeded:    healTargetsSlice,
+		LogPath:       s.logPath,
+		LogDays:       s.logDaysUnsafe(),
+		Enemies:       s.enemyNamesUnsafe(),
+
+		EncounterVersion: s.encVersion,
+		EncounterCount:   len(s.encounters),
+		SplitSeconds:     int(s.idleTimeout / time.Second),
+		Loadouts:         s.loadoutsForSnapshotUnsafe(),
+		CurrentLoadoutID: currentLoadoutID,
 	}
 }
 
-func (s *State) TailLog() error {
-	file, err := os.Open(s.logPath)
+func (s *State) logDaysUnsafe() []LogDay {
+	days := make([]LogDay, 0, len(s.logDays))
+	for date, span := range s.logDays {
+		days = append(days, LogDay{
+			Date:  date,
+			Label: span[0].Format("Mon Jan 2"),
+			First: span[0].Format("15:04"),
+			Last:  span[1].Format("15:04"),
+		})
+	}
+	sort.Slice(days, func(i, j int) bool { return days[i].Date < days[j].Date })
+	return days
+}
+
+// followLog reads lines appended to path after offset until stop is closed.
+func (s *State) followLog(path string, offset int64, stop chan struct{}) error {
+	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return err
+	}
 
 	reader := bufio.NewReader(file)
-	lineCount := 0
-	initialDone := false
-
+	partial := ""
+	lineStart := offset
 	for {
-		line, err := reader.ReadString('\n')
-		if len(line) > 0 {
-			if !initialDone {
-				lineCount++
+		select {
+		case <-stop:
+			return nil
+		default:
+		}
+
+		chunk, err := reader.ReadString('\n')
+		if len(chunk) > 0 {
+			partial += chunk
+			if strings.HasSuffix(partial, "\n") {
+				s.handleLineAt(partial, lineStart)
+				lineStart += int64(len(partial))
+				partial = ""
 			}
-			s.HandleLine(line)
 		}
 		if err != nil {
-			if err == io.EOF {
-				if !initialDone {
-					initialDone = true
-					slog.Info("Finished parsing initial log file", "path", s.logPath, "lines_read", lineCount, "total_damage", s.totalDamage)
-				}
-				time.Sleep(100 * time.Millisecond)
-				continue
+			if err != io.EOF {
+				return err
 			}
-			return err
+			select {
+			case <-stop:
+				return nil
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
 	}
 }

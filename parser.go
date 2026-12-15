@@ -3,8 +3,18 @@ package main
 import (
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// lastTimestamp remembers the most recent timestamp parsed. Log lines come
+// many to a second, so most lines reuse it instead of parsing the date again.
+type parsedTimestamp struct {
+	text string
+	at   time.Time
+}
+
+var lastTimestamp atomic.Pointer[parsedTimestamp]
 
 func ParseLogLine(line string) (time.Time, string, bool) {
 	idx := strings.Index(line, "] ")
@@ -14,12 +24,18 @@ func ParseLogLine(line string) (time.Time, string, bool) {
 	timestampStr := strings.TrimPrefix(line[:idx], "[")
 	msg := strings.TrimSpace(line[idx+2:])
 
-	timestamp, err := time.Parse("Mon Jan 02 15:04:05 2006", timestampStr)
+	if cached := lastTimestamp.Load(); cached != nil && cached.text == timestampStr {
+		return cached.at, msg, true
+	}
+
+	// EverQuest writes timestamps in the computer's local time.
+	timestamp, err := time.ParseInLocation("Mon Jan 02 15:04:05 2006", timestampStr, time.Local)
 	if err != nil {
 		if len(timestampStr) >= 19 {
-			timestamp, _ = time.Parse("Mon Jan 02 15:04:05 2006", timestampStr[:19]+" 2026")
+			timestamp, _ = time.ParseInLocation("Mon Jan 02 15:04:05 2006", timestampStr[:19]+" 2026", time.Local)
 		}
 	}
+	lastTimestamp.Store(&parsedTimestamp{text: strings.Clone(timestampStr), at: timestamp})
 	return timestamp, msg, true
 }
 
@@ -27,9 +43,10 @@ type CombatEvent struct {
 	Source     string
 	Target     string
 	Amount     int64
-	DamageType string // Melee, Spell, DoT, Pet, Healing, Incoming, Resist, Proc, Critical
-	SubType    string // crit, resist, proc, incoming, etc.
+	DamageType string // Melee, Spell, DoT, Pet, Healing, Incoming, Resist, Charm
+	SubType    string // crit, resist, incoming, etc.
 	PetName    string
+	Spell      string // for "... by <Spell>." hits: the spell name without its rank
 }
 
 func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityClassifier) (CombatEvent, bool) {
@@ -55,22 +72,33 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 	}
 
 	// 2. Resists & Immunities: "A fire giant warrior resisted your..." or "Your target is immune..."
-	if strings.Contains(msg, " resisted your ") || strings.Contains(msg, " is immune to ") || strings.Contains(msg, "You resist a ") {
+	// "You resist a ..." is you shrugging off a mob's spell; the others are a
+	// mob resisting (or immune to) yours. They're counted separately.
+	if strings.HasPrefix(msg, "You resist a ") {
 		return CombatEvent{
 			Source:     charName,
 			DamageType: "Resist",
-			SubType:    "resist",
+			SubType:    "you_resisted",
 		}, true
+	}
+	// "Heart harpie resisted your Ice Comet VI!" / "<mob> is immune to <spell>."
+	// ("Your target is immune to the stun portion..." names no mob and is
+	// only part of a spell, so it isn't counted.)
+	for _, marker := range []string{" resisted your ", " is immune to "} {
+		if idx := strings.Index(msg, marker); idx > 0 && !strings.HasPrefix(msg, "Your target ") {
+			return CombatEvent{
+				Source:     charName,
+				Target:     cleanEntityName(msg[:idx]),
+				DamageType: "Resist",
+				SubType:    "resist",
+				Spell:      spellBaseName(strings.TrimRight(msg[idx+len(marker):], ".!")),
+			}, true
+		}
 	}
 
-	// 3. Procs / Weapon triggers: "Your <Item> shimmers briefly." or "flickers with a pale light."
-	if strings.HasPrefix(msg, "Your ") && (strings.Contains(msg, " shimmers ") || strings.Contains(msg, " flickers ") || strings.Contains(msg, " feels alive ")) {
-		return CombatEvent{
-			Source:     charName,
-			DamageType: "Proc",
-			SubType:    "proc",
-		}, true
-	}
+	// Item effects ("Your <item> shimmers briefly.") aren't tracked: worn
+	// focus effects fire on nearly every cast. Weapon procs that do damage
+	// are picked out from spell hits in the state instead.
 
 	// 4. Healing: "You healed..." or "<Target> healed..."
 	if strings.Contains(msg, " healed ") {
@@ -97,21 +125,18 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 		}
 	}
 
-		// All combat verbs for unified handling
-	var allCombatVerbs = []string{
-		" hits ", " cleaves ", " bashes ", " kicks ", " frenzies on ",
-		" slashes ", " pierces ", " crushes ", " claws ", " bites ",
-		" stings ", " punches ", " slices ", " mauls ", " gores ",
-		" backstabs ", " strikes ", " shoots ", " reaves ",
-	}
-
 	// Unified Melee / Physical Combat Handler (incoming vs outgoing based on target)
-	for _, verb := range allCombatVerbs {
-		if strings.Contains(msg, verb) && strings.Contains(msg, " for ") {
+	// Every melee damage line has " for N points"; skip the verb check on
+	// the many lines that don't. Which verb matched doesn't matter below.
+	if strings.Contains(msg, " for ") && hasWordFrom(msg, meleeVerbs) {
+		{
 			attacker := cleanEntityName(extractAttackerForMessage(msg))
 			target := cleanEntityName(extractTargetAfterVerb(msg))
 			amount := extractDamageAmount(msg)
 
+			if isSelfTarget(target) {
+				return CombatEvent{}, false
+			}
 			if amount > 0 && target != "" {
 				// If the TARGET is a player (YOU, Ichur, Jdawg, Empty, etc.) or a pet, it is INCOMING damage.
 				_, targetIsPet := extractPetOwner(target)
@@ -166,6 +191,10 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 			target = cleanEntityName(extractTargetBetween(msg, " hit ", " for "))
 		}
 		amount := extractDamageAmount(msg)
+		// Lifetaps and Mana Conversion log as "You hit yourself for N ...".
+		if isSelfTarget(target) {
+			return CombatEvent{}, false
+		}
 		if amount > 0 && target != "" {
 			// Check if a mob cast a spell on YOU ("you") or a groupmate/pet
 			_, targetIsPet := extractPetOwner(target)
@@ -200,6 +229,7 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 				DamageType: "Spell",
 				SubType:    subType,
 				PetName:    petNameVal,
+				Spell:      spellFromHit(msg),
 			}, true
 		}
 	}
@@ -243,6 +273,17 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 			}
 			if strings.Contains(msg, " from your ") {
 				source = charName
+			}
+			// A DoT ticking on YOU, a groupmate, or a pet is incoming damage.
+			_, targetIsPet := extractPetOwner(target)
+			if amount > 0 && (strings.EqualFold(target, "you") || ec.IsPlayer(target) || targetIsPet) && !strings.EqualFold(source, charName) {
+				return CombatEvent{
+					Source:     source,
+					Target:     target,
+					Amount:     amount,
+					DamageType: "Incoming",
+					SubType:    "incoming",
+				}, true
 			}
 			if amount > 0 {
 				subType := "dot"
@@ -295,14 +336,98 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 	return CombatEvent{}, false
 }
 
-func isDamageVerb(msg string) bool {
-	verbs := []string{"hit", "slash", "pierce", "crush", "claw", "bite", "sting", "maul", "gore", "punch", "kick", "bash", "backstab", "strike", "frenzy", "shoot", "reave"}
-	for _, v := range verbs {
-		if strings.Contains(msg, " "+v+" ") || strings.Contains(msg, " "+v+"es ") {
-			return true
-		}
+// spellFromHit pulls "Reaving Strike" out of
+// "You hit a ghoul for 120 points of magic damage by Reaving Strike V. (Critical)".
+func spellFromHit(msg string) string {
+	idx := strings.LastIndex(msg, " by ")
+	if idx < 0 {
+		return ""
+	}
+	name := msg[idx+len(" by "):]
+	if end := strings.Index(name, ". "); end >= 0 {
+		name = name[:end]
+	}
+	return spellBaseName(strings.TrimRight(name, ". "))
+}
+
+// isSelfTarget is true for "yourself", "himself" and the like: someone
+// damaging themselves isn't damage dealt to an enemy.
+func isSelfTarget(target string) bool {
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "yourself", "himself", "herself", "itself", "themselves":
+		return true
 	}
 	return false
+}
+
+// Word sets for matching verbs in one pass over a line instead of searching
+// the whole line once per verb. A word matches when it sits between two
+// spaces, the same as searching for " word ".
+var (
+	// Melee lines: "<attacker> <verb> <target> for N points of damage."
+	meleeVerbs = wordSet("hits", "cleaves", "bashes", "kicks", "slashes", "pierces", "crushes",
+		"claws", "bites", "stings", "punches", "slices", "mauls", "gores", "backstabs",
+		"strikes", "shoots", "reaves")
+
+	// "You <verb> <target> for N ...": each verb and its "-es" form.
+	youDamageVerbs = func() map[string]bool {
+		set := map[string]bool{}
+		for _, v := range []string{"hit", "slash", "pierce", "crush", "claw", "bite", "sting", "maul", "gore", "punch", "kick", "bash", "backstab", "strike", "frenzy", "shoot", "reave"} {
+			set[v] = true
+			set[v+"es"] = true
+		}
+		return set
+	}()
+)
+
+func wordSet(words ...string) map[string]bool {
+	set := make(map[string]bool, len(words))
+	for _, w := range words {
+		set[w] = true
+	}
+	return set
+}
+
+// eachWord calls fn with the position of the space before each word that is
+// followed by another space, and that word. fn returns false to stop.
+func eachWord(msg string, fn func(spaceAt int, word string) bool) {
+	i := strings.IndexByte(msg, ' ')
+	for i >= 0 {
+		j := strings.IndexByte(msg[i+1:], ' ')
+		if j < 0 {
+			return
+		}
+		if !fn(i, msg[i+1:i+1+j]) {
+			return
+		}
+		i = i + 1 + j
+	}
+}
+
+// hasWordFrom reports whether msg contains " w " for some w in set, or the
+// "frenzies on " melee form.
+func hasWordFrom(msg string, set map[string]bool) bool {
+	found := false
+	eachWord(msg, func(at int, w string) bool {
+		if set[w] || (w == "frenzies" && strings.HasPrefix(msg[at+1+len(w):], " on ")) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func isDamageVerb(msg string) bool {
+	found := false
+	eachWord(msg, func(_ int, w string) bool {
+		if youDamageVerbs[w] {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func cleanEntityName(name string) string {
@@ -435,6 +560,9 @@ const (
 
 type EntityClassifier struct {
 	roles map[string]EntityRole
+	// enemies are names you've marked as enemies in the dashboard. They're
+	// never treated as players, whatever the log suggests.
+	enemies map[string]bool
 }
 
 func NewEntityClassifier(charName string, manualPlayers []string) *EntityClassifier {
@@ -472,7 +600,12 @@ func isValidPlayerName(name string) bool {
 // ObserveLine passively learns who is a player, pet, or NPC from context clues.
 func (ec *EntityClassifier) ObserveLine(msg string) {
 	// 1. Group / Raid / OOC chat -> guaranteed player
+	// All four markers contain " the "; most lines don't, so check that first.
+	hasThe := strings.Contains(msg, " the ")
 	for _, marker := range []string{" tells the group,", " tells the raid,", " has joined the group.", " has joined the raid."} {
+		if !hasThe {
+			break
+		}
 		if idx := strings.Index(msg, marker); idx > 0 {
 			name := strings.TrimSpace(msg[:idx])
 			if isValidPlayerName(name) {
@@ -502,8 +635,31 @@ func (ec *EntityClassifier) ObserveLine(msg string) {
 
 	// 4. Multi-word or lowercase-leading names are NPCs or Pets
 	// e.g., "a loathling lich", "High Priest M`kari", "Cleric of Innoruuk"
-	for _, verb := range []string{" hits ", " hit ", " slashes ", " pierces ", " cleaves ", " bashes ", " kicks ", " punches ", " slices ", " begins casting "} {
-		if idx := strings.Index(msg, verb); idx > 0 {
+	// Only damage lines (" for ") and casting lines can name an actor below.
+	if !strings.Contains(msg, " for ") && !strings.Contains(msg, " begins casting ") {
+		return
+	}
+	// First position of each actor verb, found in one pass, then handled in
+	// this order (same as searching for each " verb " in turn).
+	var firstAt [len(actorVerbs)]int
+	for i := range firstAt {
+		firstAt[i] = -1
+	}
+	eachWord(msg, func(at int, w string) bool {
+		if w == "begins" {
+			if strings.HasPrefix(msg[at+len(" begins"):], " casting ") {
+				w = "begins casting"
+			} else {
+				return true
+			}
+		}
+		if k, ok := actorVerbIndex[w]; ok && firstAt[k] < 0 {
+			firstAt[k] = at
+		}
+		return true
+	})
+	for _, idx := range firstAt {
+		if idx > 0 {
 			actor := cleanEntityName(msg[:idx])
 			if owner, ok := extractPetOwner(actor); ok {
 				if isValidPlayerName(owner) {
@@ -523,9 +679,23 @@ func (ec *EntityClassifier) ObserveLine(msg string) {
 	}
 }
 
+// Verbs that name the actor before them, in the order they're handled.
+var actorVerbs = [...]string{"hits", "hit", "slashes", "pierces", "cleaves", "bashes", "kicks", "punches", "slices", "begins casting"}
+
+var actorVerbIndex = func() map[string]int {
+	m := make(map[string]int, len(actorVerbs))
+	for i, v := range actorVerbs {
+		m[v] = i
+	}
+	return m
+}()
+
 func (ec *EntityClassifier) IsPlayer(name string) bool {
 	clean := cleanEntityName(name)
 	lower := strings.ToLower(clean)
+	if ec.enemies[lower] {
+		return false
+	}
 	if role, ok := ec.roles[lower]; ok {
 		return role == RolePlayer
 	}
