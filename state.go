@@ -197,6 +197,17 @@ type State struct {
 	checkpoints []logCheckpoint
 	curOffset   int64
 
+	// tailOffset is how far into the log lines have been handled, or -1 while
+	// a file is first loading. Rereads stop there, so a line the tailer
+	// hasn't reached yet isn't counted twice.
+	tailOffset int64
+	// viewOffset is where the dashboard's current totals begin: 0 for the
+	// whole log, otherwise the first line of the live fight (or wherever Clear
+	// or Start was pressed). stopOffset is where Stop was pressed. Rereads use
+	// them to put the same view back.
+	viewOffset int64
+	stopOffset int64
+
 	// parsing is set while the log is being reread; live updates pause
 	// instead of queueing up behind it.
 	parsing atomic.Bool
@@ -416,8 +427,12 @@ func (s *State) LoadLog(path string) error {
 	s.petName = ""
 	s.logDays = make(map[string][2]time.Time)
 	s.checkpoints = nil
+	s.stopped = false
+	s.viewOffset = 0
+	s.tailOffset = -1
 
 	offset := s.reparseLogUnsafe(false)
+	s.tailOffset = offset
 
 	stop := make(chan struct{})
 	s.tailStop = stop
@@ -561,6 +576,7 @@ func (s *State) ManualStart() {
 	s.started = true
 	s.stopped = false
 	s.startTime = time.Now()
+	s.viewOffset = s.tailOffset
 }
 
 func (s *State) ManualStop() {
@@ -568,6 +584,7 @@ func (s *State) ManualStop() {
 	defer s.mu.Unlock()
 	s.stopped = true
 	s.endTime = time.Now()
+	s.stopOffset = s.tailOffset
 }
 
 func (s *State) ClearEncounter() {
@@ -575,6 +592,7 @@ func (s *State) ClearEncounter() {
 	defer s.mu.Unlock()
 	s.resetTrackingUnsafe(true)
 	s.startTime = time.Now()
+	s.viewOffset = s.tailOffset
 	// Clear filter times on encounter clear so pickers reset to default
 	s.filterStart = time.Time{}
 	s.filterEnd = time.Time{}
@@ -640,13 +658,22 @@ func (s *State) SetTimeRange(startTimeStr, endTimeStr string, mode string) error
 	}
 	s.filterStart = start
 	s.filterEnd = end
+	s.viewOffset = 0 // show the whole range, or the whole log
+	s.stopped = false
 	s.reparseLogUnsafe(true)
 	return nil
 }
 
 // reparseLogUnsafe rebuilds all stats from the start of the log file and
-// returns the byte offset just past the last complete line it read.
+// returns the byte offset just past the last complete line it read. The
+// dashboard's totals still begin where they did before (see viewOffset), so
+// rereading mid-fight keeps showing that fight.
 func (s *State) reparseLogUnsafe(preservePetOwners bool) int64 {
+	wholeLog := s.filterStart.IsZero() && s.filterEnd.IsZero()
+	restoreView := wholeLog && s.viewOffset > 0
+	restoreStop := wholeLog && s.stopped
+	viewStart, stopEnd := s.startTime, s.endTime
+
 	s.resetTrackingUnsafe(preservePetOwners)
 	for pet := range s.petOwners {
 		s.classifier.roles[strings.ToLower(pet)] = RolePet
@@ -691,7 +718,15 @@ func (s *State) reparseLogUnsafe(preservePetOwners bool) int64 {
 
 	reader := bufio.NewReaderSize(file, 1<<20)
 	lineCount := 0
-	for {
+	for s.tailOffset < 0 || offset < s.tailOffset {
+		if restoreView && offset >= s.viewOffset {
+			s.resetTrackingUnsafe(true)
+			s.startTime = viewStart
+			restoreView = false
+		}
+		if restoreStop && !restoreView && offset >= s.stopOffset {
+			s.stopped = true
+		}
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			// A trailing line without a newline is still being written;
@@ -712,6 +747,14 @@ func (s *State) reparseLogUnsafe(preservePetOwners bool) int64 {
 		s.handleLineUnsafe(line)
 	}
 	s.curOffset = -1
+	if restoreView { // nothing logged since the view began
+		s.resetTrackingUnsafe(true)
+		s.startTime = viewStart
+	}
+	if restoreStop {
+		s.stopped = true
+		s.endTime = stopEnd
+	}
 	slog.Info("Parsed log file", "path", s.logPath, "lines_read", lineCount, "total_damage", s.totalDamage, "took", time.Since(started).Round(time.Millisecond))
 	return offset
 }
@@ -832,6 +875,7 @@ func (s *State) handleLineAt(line string, offset int64) {
 	s.handleLineUnsafe(line)
 	s.live = false
 	s.curOffset = -1
+	s.tailOffset = offset + int64(len(line))
 }
 
 // targetForUnsafe returns the row for the mob of this name being fought now,
@@ -1139,6 +1183,9 @@ func (s *State) handleLineUnsafe(line string) {
 			s.started = true
 			s.stopped = false
 			s.startTime = timestamp
+			if s.live {
+				s.viewOffset = s.curOffset
+			}
 		}
 	} else if s.mode == "manual" && (!s.started || s.stopped) {
 		return

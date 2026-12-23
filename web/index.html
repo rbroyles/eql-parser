@@ -1211,6 +1211,9 @@
             const petName = document.getElementById('mapPetSelect').value;
             const ownerName = document.getElementById('mapOwnerSelect').value;
             if (!petName || !ownerName) return;
+            // The pet's row moves under its owner, so open that row.
+            window.expandedPlayers = window.expandedPlayers || new Set();
+            window.expandedPlayers.add(ownerName);
             fetch('/api/control', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },

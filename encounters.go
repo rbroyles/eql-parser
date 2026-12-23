@@ -101,6 +101,7 @@ func (s *State) noteCombatUnsafe(at time.Time, mob string, outgoing bool, yours 
 			s.started = true
 			s.stopped = false
 			s.startTime = at
+			s.viewOffset = s.curOffset
 		}
 	} else if gap := at.Sub(enc.End); gap > 0 {
 		if gap <= activeGap {
