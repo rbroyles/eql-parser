@@ -1317,9 +1317,10 @@ func (s *State) handleLineUnsafe(line string) {
 		}
 	}
 
-	// Subtype breakdown (keep "Critical" so it renders inside Melee, Spells, and DoTs dropdowns)
+	// Subtype breakdown (keep "Critical" so it renders inside Melee, Spells, and DoTs dropdowns).
+	// Pet damage has its own total and breakdown, so it's left out of these.
 	subLower := strings.ToLower(event.SubType)
-	if event.SubType != "" && subLower != "melee" && subLower != "spell" && subLower != "dot" && subLower != "incoming" && subLower != "heal" {
+	if petName == "" && event.SubType != "" && subLower != "melee" && subLower != "spell" && subLower != "dot" && subLower != "incoming" && subLower != "heal" {
 		label := event.SubType
 		if subLower == "crit" || subLower == "critical" {
 			label = "Critical"

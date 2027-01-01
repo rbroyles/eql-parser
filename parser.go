@@ -180,7 +180,9 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 	}
 
 	// 5. Spell / DD: "<Source> hit <Target> for <N> points of ... by <Spell>."
-	if strings.HasPrefix(msg, "You hit ") || (strings.Contains(msg, " hit ") && strings.Contains(msg, " by ") && !strings.Contains(msg, " tries to ")) {
+	// A plain "You hit <Target> for <N> points of damage." is a melee swing
+	// (a monk's fists, for one) and is left for step 6.
+	if (strings.HasPrefix(msg, "You hit ") && !isPlainDamage(msg)) || (strings.Contains(msg, " hit ") && strings.Contains(msg, " by ") && !strings.Contains(msg, " tries to ")) {
 		var source, target string
 		if strings.HasPrefix(msg, "You hit ") {
 			source = charName
@@ -238,6 +240,9 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 	if strings.HasPrefix(msg, "You ") && isDamageVerb(msg) {
 		target := extractTargetAfterVerb(msg)
 		amount := extractDamageAmount(msg)
+		if isSelfTarget(target) {
+			return CombatEvent{}, false
+		}
 		if amount > 0 && target != "" {
 			subType := "melee"
 			if subTag := extractCombatSubType(msg, false); subTag != "" {
@@ -312,28 +317,86 @@ func ParseCombatMessage(msg string, charName, petName string, ecOpt ...*EntityCl
 		}
 	}
 
-	// 9. Damage Shield / Non-Melee Burn
-	if strings.Contains(msg, "is burned by") || strings.Contains(msg, "are burned by") || strings.Contains(msg, "is pierced by YOUR thorns") {
-		amount := extractDamageAmount(msg)
-		target := extractTargetBefore(msg, " is burned by")
-		if target == "" {
-			target = extractTargetBefore(msg, " are burned by")
-		}
-		if target == "" && strings.Contains(msg, "is pierced by YOUR thorns") {
-			target = extractTargetBefore(msg, " is pierced by")
-		}
-		if amount > 0 {
+	// 9. Damage Shield: "<Target> is burned by <Owner>'s flames for <N> points of non-melee damage."
+	if target, owner, ok := parseDamageShield(msg); ok {
+		if amount := extractDamageAmount(msg); amount > 0 {
+			if strings.EqualFold(owner, "your") {
+				return CombatEvent{
+					Source:     charName,
+					Target:     target,
+					Amount:     amount,
+					DamageType: "Spell",
+					SubType:    "Damage Shield",
+				}, true
+			}
+			// A mob's shield hurting you, a groupmate, or a pet is incoming.
+			_, targetIsPet := extractPetOwner(target)
+			if strings.EqualFold(target, "you") || ec.IsPlayer(target) || targetIsPet {
+				return CombatEvent{
+					Source:     owner,
+					Target:     target,
+					Amount:     amount,
+					DamageType: "Incoming",
+					SubType:    "incoming",
+				}, true
+			}
+			source := owner
+			var petNameVal string
+			if petOwner, isOwnedPet := extractPetOwner(owner); isOwnedPet {
+				source = petOwner
+				petNameVal = owner
+			} else if isPetSource(owner, petName, nil) {
+				petNameVal = owner
+			}
 			return CombatEvent{
-				Source:     charName,
+				Source:     source,
 				Target:     target,
 				Amount:     amount,
 				DamageType: "Spell",
 				SubType:    "Damage Shield",
+				PetName:    petNameVal,
 			}, true
 		}
 	}
 
 	return CombatEvent{}, false
+}
+
+// isPlainDamage is true for "... for N points of damage", with no damage type
+// (magic, fire, ...) named: a weapon or fist hit rather than a spell.
+func isPlainDamage(msg string) bool {
+	return strings.Contains(msg, " points of damage") || strings.Contains(msg, " point of damage")
+}
+
+// parseDamageShield splits "<Target> is burned by <Owner>'s flames for N points
+// of non-melee damage." into its target and the shield's owner ("YOUR" for
+// your own shield).
+func parseDamageShield(msg string) (target, owner string, ok bool) {
+	if !strings.Contains(msg, " of non-melee damage") {
+		return "", "", false
+	}
+	for _, verb := range []string{" burned by ", " pierced by ", " tormented by "} {
+		idx := strings.Index(msg, verb)
+		if idx < 0 {
+			continue
+		}
+		target = strings.TrimSuffix(strings.TrimSuffix(msg[:idx], " is"), " are")
+		rest := msg[idx+len(verb):]
+		if strings.HasPrefix(strings.ToLower(rest), "your ") {
+			return cleanEntityName(target), "YOUR", true
+		}
+		forIdx := strings.LastIndex(rest, " for ")
+		if forIdx < 0 {
+			return "", "", false
+		}
+		// Last "'s": the owner can be a pet, as in "Bob's warder's thorns".
+		end := strings.LastIndex(rest[:forIdx], "'s ")
+		if end <= 0 {
+			return "", "", false
+		}
+		return cleanEntityName(target), cleanEntityName(rest[:end]), true
+	}
+	return "", "", false
 }
 
 // spellFromHit pulls "Reaving Strike" out of

@@ -1161,6 +1161,12 @@
                     const pets = p.pets ? Object.values(p.pets) : [];
                     const hasPets = pets.length > 0;
                     const isExpanded = window.expandedPlayers && window.expandedPlayers.has(p.name);
+                    // DPS includes pets; show the player's own share beside it.
+                    const isYou = p.name.toLowerCase() === (data.char_name || '').toLowerCase();
+                    const ownDps = Math.round((p.dps || 0) - pets.reduce((sum, pet) => sum + (pet.dps || 0), 0));
+                    const ownDpsHTML = hasPets
+                        ? ` <span style="color: var(--text-secondary); white-space: nowrap;" title="DPS without pets">(${ownDps.toLocaleString()} ${isYou ? 'you' : 'own'})</span>`
+                        : '';
 
                     html += `
                         <tr>
@@ -1171,7 +1177,7 @@
                                 <button type="button" class="row-action" data-row-action="remove" data-name="${escapeHtml(p.name)}" title="Hide ${escapeHtml(p.name)} until the log is reread" aria-label="Hide ${escapeHtml(p.name)}">🗑</button>
                             </td>
                             <td>${p.total_damage.toLocaleString()}</td>
-                            <td>${pDps.toLocaleString()}</td>
+                            <td>${pDps.toLocaleString()}${ownDpsHTML}</td>
                             <td>${p.melee_damage.toLocaleString()}</td>
                             <td>${p.spell_damage.toLocaleString()}</td>
                             <td>${p.dot_damage.toLocaleString()}</td>

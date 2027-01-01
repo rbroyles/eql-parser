@@ -668,3 +668,49 @@ func TestSettingsMoveToSettingsFolder(t *testing.T) {
 		t.Errorf("Settings already in the folder were overwritten: %s", data)
 	}
 }
+
+// A monk's fists log as "You hit", like a spell but with no spell named.
+func TestPlainHitIsMelee(t *testing.T) {
+	state, _ := NewStateManager("", "Ichur", "", 8080, 7)
+	state.HandleLine("[Fri Jan 01 11:15:41 2027] You hit An Iksar Trustee for 139 points of damage.")
+	state.HandleLine("[Fri Jan 01 11:15:42 2027] You hit An Iksar Trustee for 1 point of damage.")
+	state.HandleLine("[Fri Jan 01 11:15:45 2027] You hit An Iksar Trustee for 211 points of damage. (Critical)")
+	state.HandleLine("[Fri Jan 01 11:15:46 2027] You begin casting Lava Bolt IV.")
+	state.HandleLine("[Fri Jan 01 11:15:47 2027] You hit An Iksar Trustee for 500 points of fire damage by Lava Bolt IV.")
+
+	snap := state.GetSnapshot()
+	if snap.MeleeDamage != 351 || snap.SpellDamage != 500 {
+		t.Errorf("melee %d, spell %d; want 351 and 500", snap.MeleeDamage, snap.SpellDamage)
+	}
+	if snap.MeleeSubTypes["Critical"] != 211 {
+		t.Errorf("melee crits = %d, want 211", snap.MeleeSubTypes["Critical"])
+	}
+}
+
+func TestDamageShieldOwner(t *testing.T) {
+	state, _ := NewStateManager("", "Ichur", "Karn", 8080, 7)
+	for _, l := range []string{
+		"An Iksar Trustee is burned by Karn's flames for 51 points of non-melee damage.",
+		"An Iksar Trustee is pierced by YOUR thorns for 35 points of non-melee damage.",
+		"An Iksar Trustee is tormented by YOUR frost for 20 points of non-melee damage.",
+		"YOU are burned by a drolvarg's flames for 7 points of non-melee damage!",
+		"YOU are pierced by a Di`Zok Underling's thorns for 2 points of non-melee damage!",
+		"Karn is burned by a drolvarg's flames for 3 points of non-melee damage.",
+	} {
+		state.HandleLine("[Fri Jan 01 11:15:41 2027] " + l)
+	}
+
+	snap := state.GetSnapshot()
+	if got := petDamageOf(snap, "Ichur", "Karn"); got != 51 {
+		t.Errorf("Karn's shield damage = %d, want 51", got)
+	}
+	if snap.SpellDamage != 55 || snap.TotalDamage != 106 {
+		t.Errorf("your shields %d, total %d; want 55 and 106", snap.SpellDamage, snap.TotalDamage)
+	}
+	if got := snap.SpellSubTypes["Damage Shield"]; got != 55 {
+		t.Errorf("damage shield under your spells = %d, want 55 (without Karn's)", got)
+	}
+	if snap.IncomingDmg != 12 {
+		t.Errorf("incoming = %d, want 12", snap.IncomingDmg)
+	}
+}
